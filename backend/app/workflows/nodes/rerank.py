@@ -9,6 +9,7 @@
 `retrieval_top_k` 条交给后续 generate。这样召回阶段宁滥勿缺，精排阶段宁缺勿滥。
 """
 
+import re
 from dataclasses import replace
 from app.core.config import settings
 from app.llm.reranker import get_reranker
@@ -136,6 +137,14 @@ async def rerank(state: RAGState) -> RAGState:
     final_list = (
         _balance_by_groups(reranked, groups, target_k) if is_multi_agent else reranked
     )
+    from app.retrieval.evidence import refine
+
+    final_list = await refine(
+        final_list
+        if not is_multi_agent
+        else [*final_list, *[c for c in reranked if c not in final_list]],
+        state,
+    )
     result = _top(final_list, limit=target_k)
     if strategy.get() in ("graph", "agent", "hybrid"):
         await expand_evidence(result["retrieved_chunks"], state)
@@ -156,9 +165,12 @@ async def expand_evidence(top, state):
     import time
 
     start = time.perf_counter()
+    from app.core.scope import strategy
+
+    is_agent = strategy.get() == "agent"
     keys = terms(state["question"])
     original = {h.chunk_id for h in top}
-    docs = {h.document_id for h in top[:3]}
+    docs = {h.document_id for h in top[: (6 if is_agent else 3)]}
     async with AsyncSessionLocal() as session:
         stmt = (
             select(DocumentChunk, Document.name)
@@ -175,6 +187,7 @@ async def expand_evidence(top, state):
         rows = (await session.execute(stmt)).all()
     anchors = [c for c, _ in rows if c.id in original]
     candidates = []
+    entities = set(re.findall(r"[一-鿿]{2}团队",state["question"]))
     for c, name in rows:
         if c.id in original:
             continue
@@ -189,10 +202,12 @@ async def expand_evidence(top, state):
         match = len(keys & terms(c.content))
         if not nearby and match < 2:
             continue
-        candidates.append((match + 2 * nearby, c, name))
-    budget = 4800 - sum(len(c.content) for c in top)
+        owner_bonus = 10 if entities and all(t in c.content for t in entities) else 0
+        candidates.append((match + 2 * nearby + owner_bonus, c, name))
+    budget = (6400 if is_agent else 4800) - sum(len(c.content) for c in top)
+    max_total = 14 if is_agent else 12
     for _, c, name in sorted(candidates, key=lambda x: -x[0]):
-        if len(top) >= 12:
+        if len(top) >= max_total:
             break
         if len(c.content) > budget:
             continue

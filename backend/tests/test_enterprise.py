@@ -257,3 +257,87 @@ def test_conversational_intent_boundaries():
     assert classify_conversational_intent("明天北京天气怎么样") is None
     assert classify_conversational_intent("苹果公司2025年营收是多少") is None
     assert classify_conversational_intent("星图数科2025年研发费用是多少") is None
+
+
+def test_strict_chunk_recall_and_keyword_mrr():
+    from app.services.benchmark import _chunk_hits_keywords, coverage
+
+    case = SimpleNamespace(
+        should_refuse=False,
+        expected_document_names=["09-财务决算.pdf"],
+        expected_keywords=["2864.50", "65.60%", "647.38", "25.75%"],
+    )
+    cover_chunk = SimpleNamespace(
+        document_name="09-财务决算.pdf",
+        content="星图数科股份有限公司 2025 年度财务决算与经营分析报告 目录",
+    )
+    partial_chunk = SimpleNamespace(
+        document_name="09-财务决算.pdf",
+        content="2025 年营业总收入 2,864.50 百万元，毛利率 65.60%。",
+    )
+    # 封面页虽然文件名匹配，但不含关键证据词，不能算有效 MRR 命中
+    assert _chunk_hits_keywords(cover_chunk.content, case) is False
+    assert _chunk_hits_keywords(partial_chunk.content, case) is True
+    # Top-5 仅命中 2/4 个关键证据词时，覆盖率为 0.5（不再被文件级 1.0 掩盖）
+    ev = coverage([cover_chunk, partial_chunk], case)
+    assert ev == pytest.approx(0.5)
+    assert min(1.0, ev) == pytest.approx(0.5)
+
+    # 中文紧邻千分位金额（如「5,000元」）必须正常归一匹配，不能被 Unicode \b 误杀
+    cn_case = SimpleNamespace(
+        should_refuse=False,
+        expected_document_names=["05-专利.md"],
+        expected_keywords=["5,000", "25,000", "80,000"],
+    )
+    cn_chunk = SimpleNamespace(
+        document_name="05-专利.md",
+        content="受理奖励5,000元，授权奖励25,000元，海外封顶80,000元。",
+    )
+    assert coverage([cn_chunk], cn_case) == pytest.approx(1.0)
+    assert _chunk_hits_keywords(cn_chunk.content, cn_case) is True
+
+    # agent_hard 15 题硬核盲测集完整性
+    hard_cases = load_dataset("agent_hard")
+    assert len(hard_cases) == 15
+    assert sum(c.should_refuse for c in hard_cases) == 3
+
+
+def test_community_detection_cost_metering_and_ssrf_guard():
+    import time
+    from app.api.routes.documents import _assert_public_url
+    from app.core.exceptions import ValidationError
+    from app.core.metrics import begin, finish
+    from app.services.community import _detect_communities
+
+    # 1. 标签传播社区发现能将两个独立子图分入不同社区
+    edges = [
+        ("星穹网关", "依赖", "玄武风控", "架构.md", "c1"),
+        ("星穹网关", "维护", "云杉团队", "架构.md", "c2"),
+        ("玄武风控", "维护", "极光团队", "架构.md", "c3"),
+        ("劳动合同法", "规定", "试用期", "法律.md", "c4"),
+        ("试用期", "上限", "六个月", "法律.md", "c5"),
+    ]
+    comms = _detect_communities(edges)
+    assert comms["星穹网关"] == comms["玄武风控"]
+    assert comms["劳动合同法"] == comms["试用期"]
+    assert comms["星穹网关"] != comms["劳动合同法"]
+
+    # 2. 成本核算（非 local_mode 时自动按模型默认单价计算人民币费用）
+    rec = begin("测试问题", "agent")
+    rec["input"] = 10_000
+    rec["output"] = 1_000
+    finish(rec, time.perf_counter())
+    assert rec["cost"] is not None and rec["cost"] > 0
+
+    # 3. SSRF 防护拦截本机、内网与非 http 协议
+    for bad in (
+        "http://127.0.0.1:8100/api/health",
+        "http://localhost:5173/",
+        "http://192.168.1.1/secret.md",
+        "file:///etc/passwd",
+    ):
+        with pytest.raises(ValidationError):
+            _assert_public_url(bad)
+
+
+

@@ -34,11 +34,38 @@ class Usage(AsyncCallbackHandler):
                 record["output"] += usage.get("output_tokens", 0)
 
 
+# 主流模型参考单价（人民币元 / 百万 Token），若 .env 显式配置了 INPUT/OUTPUT_CNY_PER_MILLION 则优先用配置值
+_DEFAULT_CNY_PER_MILLION: dict[str, tuple[float, float]] = {
+    "qwen4-35b-a3b": (1.2, 4.8),
+    "qwen-plus": (0.8, 2.0),
+    "qwen-max": (2.4, 9.6),
+    "qwen3-max": (2.4, 9.6),
+    "qwen-turbo": (0.3, 0.6),
+    "deepseek-v3": (2.0, 8.0),
+    "gpt-4o": (18.0, 72.0),
+}
+
+
+def resolve_unit_prices() -> tuple[float | None, float | None]:
+    if settings.local_mode:
+        return None, None
+    if (
+        settings.input_cny_per_million is not None
+        and settings.output_cny_per_million is not None
+    ):
+        return settings.input_cny_per_million, settings.output_cny_per_million
+    model = (settings.chat_model or "").strip().lower()
+    for prefix, prices in _DEFAULT_CNY_PER_MILLION.items():
+        if model.startswith(prefix):
+            return prices
+    return (1.0, 3.0)
+
+
 def finish(record, start):
     record["latency"] = round((time.perf_counter() - start) * 1000)
-    a, b = settings.input_cny_per_million, settings.output_cny_per_million
+    a, b = resolve_unit_prices()
     if a is not None and b is not None:
-        record["cost"] = (a * record["input"] + b * record["output"]) / 1e6
+        record["cost"] = round((a * record["input"] + b * record["output"]) / 1e6, 6)
 
 
 def stage(label, start, hits=(), **extra):

@@ -123,14 +123,16 @@ def rrf_fuse(
     for rank, hit in enumerate(keyword_hits, start=1):
         existing = by_id.get(hit.chunk_id)
         if existing is None:
-            by_id[hit.chunk_id] = _with_keyword(hit, rank=rank, k=k)
+            by_id[hit.chunk_id] = _with_keyword(hit, rank=rank, k=k, weight=0.9)
         else:
-            # 同 chunk 跨两路命中：合并 sources / 累加 RRF 分数
-            by_id[hit.chunk_id] = _merge_keyword_into(existing, hit, rank=rank, k=k)
+            # 同 chunk 跨两路命中：合并 sources / 累加加权 RRF 分数
+            by_id[hit.chunk_id] = _merge_keyword_into(
+                existing, hit, rank=rank, k=k, weight=0.9
+            )
 
     for rank, hit in enumerate(title_hits or [], 1):
         old = by_id.get(hit.chunk_id)
-        score = ((old.rrf_score or 0) if old else 0) + 1 / (k + rank)
+        score = ((old.rrf_score or 0) if old else 0) + 0.35 / (k + rank)
         by_id[hit.chunk_id] = replace(
             old or hit,
             score=score,
@@ -139,7 +141,7 @@ def rrf_fuse(
         )
     for rank, hit in enumerate(graph_hits or [], 1):
         old = by_id.get(hit.chunk_id)
-        score = ((old.rrf_score or 0) if old else 0) + 1 / (k + rank)
+        score = ((old.rrf_score or 0) if old else 0) + 0.65 / (k + rank)
         by_id[hit.chunk_id] = replace(
             old or hit,
             score=score,
@@ -176,8 +178,10 @@ def _with_vector(hit: RetrievedChunk, *, rank: int, k: int) -> RetrievedChunk:
     )
 
 
-def _with_keyword(hit: RetrievedChunk, *, rank: int, k: int) -> RetrievedChunk:
-    rrf_score = 1.0 / (k + rank)
+def _with_keyword(
+    hit: RetrievedChunk, *, rank: int, k: int, weight: float = 1.0
+) -> RetrievedChunk:
+    rrf_score = weight / (k + rank)
     return RetrievedChunk(
         chunk_id=hit.chunk_id,
         document_id=hit.document_id,
@@ -199,9 +203,10 @@ def _merge_keyword_into(
     *,
     rank: int,
     k: int,
+    weight: float = 1.0,
 ) -> RetrievedChunk:
     """existing 是已经只带 vector 信息的条目；把 keyword 路的 rank/score 叠加上来。"""
-    new_rrf = (existing.rrf_score or 0.0) + 1.0 / (k + rank)
+    new_rrf = (existing.rrf_score or 0.0) + weight / (k + rank)
     return RetrievedChunk(
         chunk_id=existing.chunk_id,
         document_id=existing.document_id,

@@ -40,6 +40,14 @@ function getStepMeta(step: AgentStep): StepMeta {
     }
   }
   if (step.action === 'tool_call') {
+    if (step.tool === 'global_summary') {
+      return {
+        color: 'geekblue',
+        tone: 'tone-purple',
+        label: '全局社区摘要',
+        icon: <CompassOutlined />,
+      }
+    }
     if (step.tool === 'graph_traverse') {
       return {
         color: 'cyan',

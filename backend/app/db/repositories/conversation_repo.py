@@ -65,8 +65,22 @@ class ConversationRepository:
             if ids
             else {}
         )
+        from app.retrieval.evidence import valid_projections
+
+        quotes = {
+            c.chunk_id: c.quote
+            for m in rows
+            for c in m.citations
+            if c.chunk_id and c.chunk_id not in current
+        }
+        projected = await valid_projections(self.session, tags, quotes)
+        current.update(projected)
         for i, message in enumerate(rows):
-            if any(c.chunk_id not in current for c in message.citations):
+            if any(
+                c.chunk_id not in current
+                or (c.chunk_id in projected and c.quote != quotes[c.chunk_id])
+                for c in message.citations
+            ):
                 rows[i] = Message(
                     id=message.id,
                     conversation_id=message.conversation_id,

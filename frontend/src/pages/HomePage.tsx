@@ -26,6 +26,7 @@ import { useAuthStore } from '@/stores/authStore'
 type Stats = {
   n: number
   recall?: number | null
+  accuracy?: number | null
   mrr?: number | null
   refusal?: number | null
   latency: number | null
@@ -391,12 +392,15 @@ export function HomePage() {
     : 0
   const answerRate = d.completed ? (((d.completed - d.refused) / d.completed) * 100).toFixed(1) : null
   const tierSummary = latestCompleted?.summary?.[qualityTier]
+  const accuracyVal = tierSummary?.accuracy == null ? null : tierSummary.accuracy * 100
   const recallVal = tierSummary?.recall == null ? null : tierSummary.recall * 100
   const mrrVal = tierSummary?.mrr == null ? null : tierSummary.mrr * 100
   const refusalVal = tierSummary?.refusal == null ? null : tierSummary.refusal * 100
   const compositeScore =
     recallVal != null && mrrVal != null && refusalVal != null
-      ? recallVal * 0.45 + mrrVal * 0.35 + refusalVal * 0.2
+      ? accuracyVal != null
+        ? accuracyVal * 0.45 + recallVal * 0.25 + mrrVal * 0.15 + refusalVal * 0.15
+        : recallVal * 0.45 + mrrVal * 0.35 + refusalVal * 0.2
       : null
 
   const pipelineStages = [
@@ -483,7 +487,8 @@ export function HomePage() {
           </div>
           <div className="obs-kpi-val">{fmtTokens(d.tokens)}</div>
           <div className="obs-kpi-sub">
-            缓存命中 {d.requests ? `${((d.cache / d.requests) * 100).toFixed(0)}%` : '—'}
+            {d.costs != null ? `费用 ¥${d.costs.toFixed(4)} · ` : ''}缓存命中{' '}
+            {d.requests ? `${((d.cache / d.requests) * 100).toFixed(0)}%` : '—'}
           </div>
           <Sparkline values={d.daily.map((x) => x.tokens)} color="#f59e0b" />
         </div>
@@ -554,16 +559,16 @@ export function HomePage() {
 
           <div className="obs-tier-row obs-tier-head">
             <span>检索策略档位</span>
-            <span>Recall@5 召回率</span>
-            <span style={{ textAlign: 'right' }}>文档召回</span>
-            <span style={{ textAlign: 'right' }}>运行数</span>
+            <span>切片召回@5</span>
+            <span style={{ textAlign: 'right' }}>回答准确</span>
+            <span style={{ textAlign: 'right' }}>切片召回</span>
             <span style={{ textAlign: 'right' }}>平均耗时</span>
             <span style={{ textAlign: 'right' }}>P95 耗时</span>
           </div>
           {TIERS.map((tier) => {
             const bench = latestCompleted?.summary?.[tier]
             const recall = bench?.recall != null ? bench.recall * 100 : null
-            const runs = bench?.n ?? '—'
+            const acc = bench?.accuracy != null ? bench.accuracy * 100 : null
             const avgMs = bench?.latency
             const p95Ms = bench?.p95
             return (
@@ -572,12 +577,14 @@ export function HomePage() {
                   {TIER_LABELS[tier]}
                 </strong>
                 <div className="obs-bar-track">
-                  <div className="obs-bar-fill" style={{ width: `${recall ?? 0}%` }} />
+                  <div className="obs-bar-fill" style={{ width: `${acc ?? recall ?? 0}%` }} />
                 </div>
-                <strong style={{ textAlign: 'right' }}>
-                  {recall != null ? `${recall.toFixed(1)}%` : '—'}
+                <strong style={{ textAlign: 'right', color: 'var(--obs-emerald)' }}>
+                  {acc != null ? `${acc.toFixed(1)}%` : '—'}
                 </strong>
-                <span style={{ textAlign: 'right', color: 'var(--obs-muted)' }}>{runs}</span>
+                <span style={{ textAlign: 'right', color: 'var(--obs-muted)' }}>
+                  {recall != null ? `${recall.toFixed(1)}%` : '—'}
+                </span>
                 <span style={{ textAlign: 'right' }}>{fmtSec(avgMs)}</span>
                 <span style={{ textAlign: 'right', color: 'var(--obs-muted)' }}>{fmtSec(p95Ms)}</span>
               </div>
@@ -596,7 +603,9 @@ export function HomePage() {
             }}
           >
             <span>
-              文档召回 45% · MRR 35% · 拒答判断 20%
+              {accuracyVal != null
+                ? '回答准确 45% · 切片召回 25% · MRR 15% · 拒答判断 15%'
+                : '切片召回 45% · MRR 35% · 拒答判断 20%'}
               {latestCompleted ? `（最近实验：${latestCompleted.dataset}）` : ''}
             </span>
             {admin && (
@@ -627,22 +636,27 @@ export function HomePage() {
             <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               {[
                 {
-                  label: '文档召回@5',
+                  label: '回答准确率',
+                  val:
+                    accuracyVal != null
+                      ? `${accuracyVal.toFixed(1)}%`
+                      : answerRate == null
+                        ? '—'
+                        : `${answerRate}%`,
+                  pct: accuracyVal ?? Number(answerRate),
+                  color: '#10b981',
+                },
+                {
+                  label: '切片召回@5',
                   val: recallVal == null ? '—' : `${recallVal.toFixed(1)}%`,
                   pct: recallVal,
-                  color: '#10b981',
+                  color: '#22d3ee',
                 },
                 {
                   label: 'MRR',
                   val: mrrVal == null ? '—' : (mrrVal / 100).toFixed(3),
                   pct: mrrVal,
                   color: '#3b82f6',
-                },
-                {
-                  label: '在线回答率',
-                  val: answerRate == null ? '—' : `${answerRate}%`,
-                  pct: Number(answerRate),
-                  color: '#8b5cf6',
                 },
                 {
                   label: '拒答判断',

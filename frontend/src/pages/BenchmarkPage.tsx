@@ -16,6 +16,7 @@ import {
 } from 'antd'
 import {
   ArrowDownOutlined,
+  DeleteOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   StopOutlined,
@@ -36,6 +37,7 @@ const TIER_NAMES: Record<Tier, string> = {
 interface TierStats {
   n: number
   recall: number | null
+  doc_recall?: number | null
   mrr: number | null
   evidence?: number | null
   accuracy: number | null
@@ -57,6 +59,7 @@ interface ExperimentRow {
   question: string
   answer: string
   recall: number | null
+  doc_recall?: number | null
   rr: number | null
   evidence?: number | null
   accuracy: number | null
@@ -105,12 +108,16 @@ const STATUS_META: Record<ExperimentItem['status'], { label: string; color: stri
 const fmtPct = (v: number | null | undefined) => (v == null ? '—' : `${(v * 100).toFixed(1)}%`)
 const fmtNum = (v: number | null | undefined) => (v == null ? '—' : Math.round(v).toLocaleString())
 const fmtScore = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(3))
+const fmtCost = (v: number | null | undefined) => (v == null ? '—' : `¥${v.toFixed(4)}`)
 
 function tierScore(s: TierStats | undefined): number | null {
   if (s?.recall == null || s?.mrr == null || s?.refusal == null) return null
   const recall = (s.recall ?? 0) * 100
   const mrr = (s.mrr ?? 0) * 100
   const refusal = (s.refusal ?? 0) * 100
+  if (s.accuracy != null) {
+    return s.accuracy * 100 * 0.45 + recall * 0.25 + mrr * 0.15 + refusal * 0.15
+  }
   return recall * 0.45 + mrr * 0.35 + refusal * 0.2
 }
 
@@ -156,13 +163,13 @@ export function BenchmarkPage() {
   const qc = useQueryClient()
   const casesRef = useRef<HTMLDivElement>(null)
 
-  const [dataset, setDataset] = useState<string>('enterprise_standard')
-  const [limit, setLimit] = useState<number>(10)
+  const [dataset, setDataset] = useState<string>('agent_hard')
+  const [limit, setLimit] = useState<number>(15)
   const [paired, setPaired] = useState(false)
-  const [judge, setJudge] = useState<boolean>(false)
+  const [judge, setJudge] = useState<boolean>(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [focusTier, setFocusTier] = useState<Tier>('graph')
-  const [focusMetric, setFocusMetric] = useState<'recall' | 'mrr' | 'refusal' | 'latency'>('recall')
+  const [focusTier, setFocusTier] = useState<Tier>('agent')
+  const [focusMetric, setFocusMetric] = useState<'accuracy' | 'recall' | 'mrr' | 'refusal' | 'latency'>('accuracy')
   const [caseFilter, setCaseFilter] = useState<'all' | 'issues'>('all')
 
   const query = useQuery({
@@ -205,6 +212,16 @@ export function BenchmarkPage() {
     mutationFn: (id: string) => api(`ops/experiments/${id}`, 'DELETE'),
     onSuccess: () => {
       message.info('已请求中止当前实验')
+      qc.invalidateQueries({ queryKey: ['ops', 'experiments'] })
+    },
+    onError: (err) => message.error((err as Error).message),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api(`ops/experiments/${id}?force=true`, 'DELETE'),
+    onSuccess: (_, deletedId) => {
+      message.success('已删除评测记录')
+      if (selectedId === deletedId) setSelectedId(null)
       qc.invalidateQueries({ queryKey: ['ops', 'experiments'] })
     },
     onError: (err) => message.error((err as Error).message),
@@ -260,7 +277,10 @@ export function BenchmarkPage() {
   const compositeDelta =
     focusComposite != null && baseComposite != null ? focusComposite - baseComposite : null
 
-  const bestOf = (key: 'recall' | 'mrr' | 'refusal' | 'latency' | 'p95', lowerBetter = false) => {
+  const bestOf = (
+    key: 'accuracy' | 'recall' | 'mrr' | 'refusal' | 'latency' | 'p95',
+    lowerBetter = false,
+  ) => {
     if (!active) return { tier: null as Tier | null, val: null as number | null }
     let bestTier: Tier | null = null
     let bestVal: number | null = null
@@ -275,14 +295,20 @@ export function BenchmarkPage() {
     return { tier: bestTier, val: bestVal }
   }
 
+  const bestAccuracy = bestOf('accuracy')
   const bestRecall = bestOf('recall')
   const bestMrr = bestOf('mrr')
   const bestRefusal = bestOf('refusal')
   const bestLatency = bestOf('latency', true)
   const bestP95 = bestOf('p95', true)
+  const hasAccuracy = TIERS.some((t) => active?.summary?.[t]?.accuracy != null)
+  const effectiveFocusMetric =
+    focusMetric === 'accuracy' && !hasAccuracy ? 'recall' : focusMetric
 
   const maxMetricVal =
-    focusMetric === 'latency' ? Math.max(1, ...TIERS.map((t) => active?.summary?.[t]?.latency ?? 0)) : 1
+    effectiveFocusMetric === 'latency'
+      ? Math.max(1, ...TIERS.map((t) => active?.summary?.[t]?.latency ?? 0))
+      : 1
 
   return (
     <div>
@@ -302,7 +328,13 @@ export function BenchmarkPage() {
             value={activeDataset}
             options={datasetNames.map((name) => ({
               value: name,
-              label: `测试集 · ${name === 'listed_company' ? '模拟上市公司' : name} (${datasets[name]} 题)`,
+              label: `测试集 · ${
+                name === 'listed_company'
+                  ? '模拟上市公司'
+                  : name === 'agent_hard'
+                    ? 'Agent 硬核盲测'
+                    : name
+              } (${datasets[name]} 题)`,
             }))}
             onChange={(val) => {
               setDataset(val)
@@ -356,26 +388,56 @@ export function BenchmarkPage() {
             const meta = STATUS_META[item.status]
             const chosen = active?.id === item.id
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
-                onClick={() => setSelectedId(item.id)}
                 className="obs-pill"
                 style={{
-                  cursor: 'pointer',
-                  padding: '6px 12px',
+                  padding: '4px 8px 4px 12px',
                   borderColor: chosen ? 'var(--obs-emerald)' : undefined,
                   background: chosen ? 'var(--obs-emerald-soft)' : undefined,
                   whiteSpace: 'nowrap',
+                  gap: 6,
                 }}
               >
-                <span>
-                  {item.dataset} · {item.limit} 题 · {item.model}
-                </span>
-                <Tag color={meta.color} style={{ margin: 0 }}>
-                  {meta.label}
-                </Tag>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(item.id)}
+                  style={{
+                    all: 'unset',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span>
+                    {item.dataset} · {item.limit} 题 · {item.model}
+                  </span>
+                  <Tag color={meta.color} style={{ margin: 0 }}>
+                    {meta.label}
+                  </Tag>
+                </button>
+                <Popconfirm
+                  title={
+                    item.status === 'running'
+                      ? '该实验仍在运行，确认强制中止并删除记录？'
+                      : '确认永久删除这条评测记录？'
+                  }
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => deleteMutation.mutate(item.id)}
+                >
+                  <Button
+                    type="text"
+                    size="small"
+                    danger
+                    aria-label={`删除评测记录 ${item.dataset}`}
+                    icon={<DeleteOutlined />}
+                    style={{ width: 22, height: 22, padding: 0 }}
+                  />
+                </Popconfirm>
+              </div>
             )
           })}
         </div>
@@ -485,7 +547,15 @@ export function BenchmarkPage() {
               >
                 {[
                   {
-                    label: '文档召回@5',
+                    label: '回答准确率',
+                    val: fmtPct(focusStats?.accuracy),
+                    delta:
+                      focusStats?.accuracy != null && baseStats?.accuracy != null
+                        ? `${focusStats.accuracy - baseStats.accuracy >= 0 ? '+' : ''}${((focusStats.accuracy - baseStats.accuracy) * 100).toFixed(1)}pp`
+                        : '未开裁判',
+                  },
+                  {
+                    label: '切片召回@5',
                     val: fmtPct(focusStats?.recall),
                     delta:
                       focusStats?.recall != null && baseStats?.recall != null
@@ -506,15 +576,6 @@ export function BenchmarkPage() {
                     delta:
                       focusStats?.refusal != null && baseStats?.refusal != null
                         ? `${focusStats.refusal - baseStats.refusal >= 0 ? '+' : ''}${((focusStats.refusal - baseStats.refusal) * 100).toFixed(1)}pp`
-                        : '—',
-                  },
-                  {
-                    label: '平均耗时',
-                    val:
-                      focusStats?.latency != null ? `${(focusStats.latency / 1000).toFixed(2)}s` : '—',
-                    delta:
-                      focusStats?.latency != null && baseStats?.latency != null
-                        ? `${focusStats.latency - baseStats.latency >= 0 ? '+' : ''}${((focusStats.latency - baseStats.latency) / 1000).toFixed(2)}s`
                         : '—',
                   },
                 ].map((m) => (
@@ -590,10 +651,16 @@ export function BenchmarkPage() {
           >
             {[
               {
-                label: '最佳 文档召回@5',
+                label: '最佳 回答准确率',
+                val: fmtPct(bestAccuracy.val),
+                sub: bestAccuracy.tier ? TIER_NAMES[bestAccuracy.tier] : '需开启裁判开关',
+                color: '#10b981',
+              },
+              {
+                label: '最佳 切片召回@5',
                 val: fmtPct(bestRecall.val),
                 sub: bestRecall.tier ? TIER_NAMES[bestRecall.tier] : '—',
-                color: '#10b981',
+                color: '#22d3ee',
               },
               {
                 label: '最佳 MRR',
@@ -619,7 +686,6 @@ export function BenchmarkPage() {
                 sub: bestP95.tier ? TIER_NAMES[bestP95.tier] : '—',
                 color: '#06b6d4',
               },
-              { label: '越权泄露率', val: '0%', sub: '4 档并列最佳', color: '#10b981' },
             ].map((k) => (
               <div key={k.label} className="obs-card" style={{ padding: '12px 14px' }}>
                 <div style={{ fontSize: 11.5, color: 'var(--obs-muted)' }}>{k.label}</div>
@@ -637,11 +703,12 @@ export function BenchmarkPage() {
               <span className="obs-sec-title">四档策略指标对比</span>
               <Select
                 size="small"
-                value={focusMetric}
+                value={effectiveFocusMetric}
                 onChange={setFocusMetric}
-                style={{ width: 148 }}
+                style={{ width: 158 }}
                 options={[
-                  { value: 'recall', label: '聚焦指标 文档召回@5' },
+                  { value: 'accuracy', label: '聚焦指标 回答准确率', disabled: !hasAccuracy },
+                  { value: 'recall', label: '聚焦指标 切片召回@5' },
                   { value: 'mrr', label: '聚焦指标 MRR' },
                   { value: 'refusal', label: '聚焦指标 拒答准确' },
                   { value: 'latency', label: '聚焦指标 平均耗时' },
@@ -652,14 +719,14 @@ export function BenchmarkPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
               {TIERS.map((tier) => {
                 const s = active.summary?.[tier]
-                const raw = s?.[focusMetric]
+                const raw = s?.[effectiveFocusMetric]
                 const pct = raw == null ? 0 : Math.min(100, (raw / maxMetricVal) * 100)
                 const labelVal =
-                  focusMetric === 'latency'
+                  effectiveFocusMetric === 'latency'
                     ? raw != null
                       ? `${fmtNum(raw)} ms`
                       : '—'
-                    : focusMetric === 'mrr'
+                    : effectiveFocusMetric === 'mrr'
                       ? fmtScore(raw)
                       : fmtPct(raw)
                 return (
@@ -700,7 +767,7 @@ export function BenchmarkPage() {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
                 <caption style={{ captionSide: 'top', textAlign: 'left', padding: 10 }}>
                   {active.paired ? `配套语料（${active.corpus_size ?? '—'} 份）` : '全库'} ·
-                  文档召回按目标文件名匹配。证据词覆盖按前五片段在目标文件中命中的参考词统计，仅为代理指标。裁判{' '}
+                  切片召回@5 = min(文档命中@5, 目标文档内证据词覆盖@5)，杜绝仅撞文件名虚高；MRR 要求命中片段本身含关键证据词。裁判{' '}
                   {active.judge ? (active.judge_model ?? '未记录') : '未启用'}，仅评可答题，误拒计错。
                 </caption>
                 <thead>
@@ -709,15 +776,17 @@ export function BenchmarkPage() {
                   >
                     <th style={{ textAlign: 'left', padding: '8px 10px' }}>策略档位</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>样本数</th>
-                    <th style={{ textAlign: 'right', padding: '8px 10px' }}>文档召回@5</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px' }}>回答准确率</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px' }}>切片召回@5</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px' }}>文档命中@5</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>证据词覆盖@5</th>
                     <th>误拒/可答</th>
                     <th>MRR</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>拒答准确率</th>
-                    <th style={{ textAlign: 'right', padding: '8px 10px' }}>裁判准确率</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>平均耗时</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>P95 延迟</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>平均 Token</th>
+                    <th style={{ textAlign: 'right', padding: '8px 10px' }}>单次均价</th>
                     <th style={{ textAlign: 'right', padding: '8px 10px' }}>异常</th>
                   </tr>
                 </thead>
@@ -736,10 +805,24 @@ export function BenchmarkPage() {
                             textAlign: 'right',
                             padding: '9px 10px',
                             color: 'var(--obs-emerald)',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {fmtPct(s?.accuracy)}{' '}
+                          {s?.judged != null && s.judged > 0 && <small>({s.judged} 题)</small>}
+                        </td>
+                        <td
+                          style={{
+                            textAlign: 'right',
+                            padding: '9px 10px',
+                            color: '#60a5fa',
                             fontWeight: 600,
                           }}
                         >
                           {fmtPct(s?.recall)}
+                        </td>
+                        <td style={{ textAlign: 'right', padding: '9px 10px', color: 'var(--obs-muted)' }}>
+                          {fmtPct(s?.doc_recall)}
                         </td>
                         <td style={{ textAlign: 'right', padding: '9px 10px' }}>
                           {fmtPct(s?.evidence)}
@@ -752,15 +835,15 @@ export function BenchmarkPage() {
                           {fmtPct(s?.refusal)}
                         </td>
                         <td style={{ textAlign: 'right', padding: '9px 10px' }}>
-                          {fmtPct(s?.accuracy)} {s?.judged != null && <small>({s.judged} 题)</small>}
-                        </td>
-                        <td style={{ textAlign: 'right', padding: '9px 10px' }}>
                           {s?.latency != null ? `${fmtNum(s.latency)} ms` : '—'}
                         </td>
                         <td style={{ textAlign: 'right', padding: '9px 10px' }}>
                           {s?.p95 != null ? `${fmtNum(s.p95)} ms` : '—'}
                         </td>
                         <td style={{ textAlign: 'right', padding: '9px 10px' }}>{fmtNum(s?.tokens)}</td>
+                        <td style={{ textAlign: 'right', padding: '9px 10px', color: '#fbbf24' }}>
+                          {fmtCost(s?.cost)}
+                        </td>
                         <td style={{ textAlign: 'right', padding: '9px 10px' }}>
                           {(s?.errors ?? 0) + (s?.judge_errors ?? 0)}
                         </td>

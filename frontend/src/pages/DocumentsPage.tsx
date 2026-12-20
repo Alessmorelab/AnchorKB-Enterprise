@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   Button,
   Form,
+  Input,
   Modal,
   Popconfirm,
   Select,
@@ -16,6 +17,7 @@ import {
 import type { TableProps, UploadProps, UploadFile } from 'antd'
 import {
   DeleteOutlined,
+  GlobalOutlined,
   InboxOutlined,
   ReloadOutlined,
   RedoOutlined,
@@ -34,7 +36,7 @@ import {
   getStatusLabel,
   isTerminalStatus,
 } from '@/utils/documentStatus'
-import {useLibraries} from '@/api/workspace'
+import { api, useLibraries } from '@/api/workspace'
 
 const ACCEPTED = '.pdf,.docx,.md,.markdown,.html,.htm'
 
@@ -74,6 +76,7 @@ export function DocumentsPage() {
   const [formatFilter, setFormatFilter] = useState<'all' | 'pdf' | 'md' | 'docx' | 'html'>('all')
   const [searchText, setSearchText] = useState('')
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [urlImportOpen, setUrlImportOpen] = useState(false)
   const queryClient = useQueryClient()
   const {edits:isAdmin,manages}=useLibraries()
 
@@ -136,6 +139,17 @@ export function DocumentsPage() {
       message.success('文档已删除')
       invalidateList()
     },
+  })
+
+  const importUrlMutation = useMutation({
+    mutationFn: (payload: { url: string; filename?: string; permission_tags: string[] }) =>
+      api<DocumentRead>('documents/import-url', 'POST', payload),
+    onSuccess: (doc) => {
+      message.success(`外部文档「${doc.name}」已抓取并提交编译`)
+      setUrlImportOpen(false)
+      invalidateList()
+    },
+    onError: (err) => message.error((err as Error).message || '抓取外部文档失败'),
   })
 
   const columns: TableProps<DocumentRead>['columns'] = [
@@ -276,14 +290,23 @@ export function DocumentsPage() {
         </div>
         <Space wrap>
           {isAdmin ? (
-            <Button
-              type="primary"
-              icon={<InboxOutlined />}
-              onClick={() => setUploadOpen(true)}
-              loading={uploadMutation.isPending}
-            >
-              上传文档
-            </Button>
+            <>
+              <Button
+                type="primary"
+                icon={<InboxOutlined />}
+                onClick={() => setUploadOpen(true)}
+                loading={uploadMutation.isPending}
+              >
+                上传文档
+              </Button>
+              <Button
+                icon={<GlobalOutlined />}
+                onClick={() => setUrlImportOpen(true)}
+                loading={importUrlMutation.isPending}
+              >
+                外部 URL 同步
+              </Button>
+            </>
           ) : null}
           <Button
             icon={<ReloadOutlined />}
@@ -371,13 +394,81 @@ export function DocumentsPage() {
       </div>
 
       {isAdmin ? (
-        <UploadModal
-          open={uploadOpen}
-          onClose={() => setUploadOpen(false)}
-          onUpload={(file, tags) => uploadMutation.mutate({ file, tags })}
-        />
+        <>
+          <UploadModal
+            open={uploadOpen}
+            onClose={() => setUploadOpen(false)}
+            onUpload={(file, tags) => uploadMutation.mutate({ file, tags })}
+          />
+          <ImportUrlModal
+            open={urlImportOpen}
+            loading={importUrlMutation.isPending}
+            onClose={() => setUrlImportOpen(false)}
+            onSubmit={(payload) => importUrlMutation.mutate(payload)}
+          />
+        </>
       ) : null}
     </div>
+  )
+}
+
+function ImportUrlModal({
+  open,
+  loading,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean
+  loading: boolean
+  onClose: () => void
+  onSubmit: (payload: { url: string; filename?: string; permission_tags: string[] }) => void
+}) {
+  const [form] = Form.useForm<{ url: string; filename?: string; permission_tags?: string[] }>()
+  return (
+    <Modal
+      title="外部数据源 URL 同步（Markdown / HTML / PDF）"
+      open={open}
+      onCancel={() => {
+        form.resetFields()
+        onClose()
+      }}
+      onOk={() => form.submit()}
+      confirmLoading={loading}
+      destroyOnHidden
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={(values) =>
+          onSubmit({
+            url: values.url.trim(),
+            filename: values.filename?.trim() || undefined,
+            permission_tags: values.permission_tags ?? [],
+          })
+        }
+      >
+        <Form.Item
+          name="url"
+          label="文档链接（支持 GitHub Raw / 在线手册 / 公网 PDF）"
+          rules={[
+            { required: true, message: '请输入外部文档 URL' },
+            { type: 'url', message: '请输入合法的 http/https 链接' },
+          ]}
+        >
+          <Input placeholder="https://raw.githubusercontent.com/.../policy.md" />
+        </Form.Item>
+        <Form.Item name="filename" label="自定义文档名称（可选）">
+          <Input placeholder="留空将自动从链接推导文件名" />
+        </Form.Item>
+        <Form.Item
+          name="permission_tags"
+          label="权限标签"
+          extra="留空视为公开；填入后仅拥有匹配标签的角色可见"
+        >
+          <PermissionTagsField placeholder='例如：rd、legal、"public"' />
+        </Form.Item>
+      </Form>
+    </Modal>
   )
 }
 

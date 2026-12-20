@@ -169,16 +169,14 @@ async def stream_chat(
                 )
             )
             else "graph"
-            if any(
-                x in q for x in ("依赖", "关联", "负责", "维护", "上游", "下游")
-            )
+            if any(x in q for x in ("依赖", "关联", "负责", "维护", "上游", "下游"))
             else "hybrid"
         )
     strategy.set(mode)
     start = time.perf_counter()
     record = begin(payload.question, mode)
     tags = compute_user_permission_tags(user)
-    ids = set()
+    ids = {}
     try:
         stream = service.stream_answer(
             conversation_id, payload.question, current_user=user
@@ -191,7 +189,7 @@ async def stream_chat(
                 record["route"] = data["route"]
             if name == "citations":
                 ids = {
-                    UUID(str(c["chunk_id"]))
+                    UUID(str(c["chunk_id"])): c.get("quote", "")
                     for c in data["citations"]
                     if c.get("chunk_id")
                 }

@@ -407,3 +407,74 @@ async def run_calculate(
         note=note,
         duration_ms=int((time.perf_counter() - t0) * 1000),
     )
+
+
+async def run_global_summary(
+    aspect: str,
+    permissions: list[str] | None,
+    *,
+    reason: str = "",
+    top_k: int = 10,
+) -> ToolExecutionResult:
+    """GraphRAG Global Search：跨全库知识社区与多文档聚合宏观摘要，专攻全库通盘总结类问题。"""
+    t0 = time.perf_counter()
+    from app.services.community import build_communities
+
+    chunks: list[RetrievedChunk] = []
+    comm_lines: list[str] = []
+    try:
+        # 1. 拉取当前权限可见的 Top 知识社区结构
+        async with AsyncSessionLocal() as session:
+            communities = await build_communities(
+                session, permissions, max_communities=8
+            )
+        for comm in communities[:6]:
+            comm_lines.append(
+                f"{comm['title']}（{comm['node_count']} 实体，文档：{'/'.join(comm['documents'][:2])}）："
+                + "；".join(comm["sample_edges"][:2])
+            )
+
+        # 2. 按主题做宽召回，并按文档去重（每篇文档最多取 1~2 条），确保覆盖尽量多的制度/章节
+        retriever = HybridRetriever()
+        raw_hits = await retriever.search(
+            aspect,
+            recall_top_k=max(30, settings.retrieval_recall_top_k),
+            final_top_k=30,
+            permission_tags=permissions,
+        )
+        per_doc: dict[str, int] = {}
+        for h in raw_hits:
+            dkey = str(h.document_id)
+            if per_doc.get(dkey, 0) >= 2:
+                continue
+            per_doc[dkey] = per_doc.get(dkey, 0) + 1
+            chunks.append(h)
+            if len(chunks) >= top_k:
+                break
+    except Exception:
+        logger.exception("agent global_summary 异常: aspect=%r", aspect)
+
+    doc_names = list(dict.fromkeys(c.document_name for c in chunks))
+    obs = (
+        f"扫描 {len(comm_lines)} 个知识社区，跨 {len(doc_names)} 份文档汇总 {len(chunks)} 条代表证据："
+        + "、".join(doc_names[:4])
+        if doc_names
+        else f"已扫描 {len(comm_lines)} 个知识社区，未命中匹配文档"
+    )
+    note = (
+        f"[全局社区摘要/{aspect}] " + " | ".join(comm_lines[:4])
+        if comm_lines
+        else None
+    )
+    return ToolExecutionResult(
+        tool="global_summary",
+        query=aspect,
+        reason=reason or "跨全库知识社区与多文档执行宏观总结（Global Search）",
+        chunks=chunks,
+        observation=obs,
+        note=note,
+        duration_ms=int((time.perf_counter() - t0) * 1000),
+        top_score=round(chunks[0].vector_score, 4)
+        if chunks and chunks[0].vector_score is not None
+        else None,
+    )

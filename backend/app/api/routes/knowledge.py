@@ -174,3 +174,54 @@ async def graph_summary(user: CurrentUser, session: DbSession):
         "relations": [[rel, n] for rel, n in relations],
         "total": sum(n for _, n in relations),
     }
+
+
+@router.get("/communities", operation_id="listCommunities")
+async def list_communities(
+    user: CurrentUser,
+    session: DbSession,
+    limit: int = Query(10, ge=1, le=20),
+):
+    from app.services.community import build_communities
+
+    return {
+        "items": await build_communities(
+            session, compute_user_permission_tags(user), max_communities=limit
+        )
+    }
+
+
+@router.get("/subgraph", operation_id="getSubgraph")
+async def get_subgraph(
+    user: CurrentUser,
+    session: DbSession,
+    topic: str = Query("", max_length=150),
+    relation: str = Query("", max_length=100),
+    max_nodes: int = Query(42, ge=8, le=80),
+):
+    from app.services.community import build_subgraph
+
+    return await build_subgraph(
+        session,
+        compute_user_permission_tags(user),
+        center=topic,
+        relation=relation or None,
+        max_nodes=max_nodes,
+    )
+
+
+@router.get("/path", operation_id="findGraphPath")
+async def get_graph_path(
+    user: CurrentUser,
+    session: DbSession,
+    source: str = Query(min_length=1, max_length=150),
+    target: str = Query(min_length=1, max_length=150),
+):
+    from app.services.community import find_shortest_path
+
+    return await find_shortest_path(
+        session,
+        compute_user_permission_tags(user),
+        source=source,
+        target=target,
+    )

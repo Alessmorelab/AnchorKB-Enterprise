@@ -80,10 +80,20 @@ class Reranker:
         所以这里把 results 用 index 重排回输入顺序，再让上层按 rerank_score 排序，
         这样数据流更直观：candidates[i] ↔ scores[i]。
         """
+        def _format_doc(c: RetrievedChunk) -> str:
+            parts = [f"【文档】{c.document_name}"]
+            if c.section_path:
+                parts.append(f"【章节】{c.section_path}")
+            if c.graph_path:
+                parts.append(f"【图谱】{c.graph_path}")
+            elif c.wiki_summary:
+                parts.append(f"【摘要】{c.wiki_summary}")
+            return " ".join(parts) + "\n" + c.content
+
         payload: dict[str, Any] = {
             "model": settings.rerank_model,
             "query": query,
-            "documents": [f"{c.graph_path or c.wiki_summary or ''}\n{c.content}" for c in candidates],
+            "documents": [_format_doc(c) for c in candidates],
             "top_n": len(candidates),
         }
         headers = {

@@ -63,12 +63,28 @@ def extract(filename: str, data: bytes) -> list[Document]:
             if not rows and not blank:
                 missing.append(index + 1)
             result.extend(rows)
-    # 仅对无文本页调用原有 OCR。采用识别引擎给出的块坐标，不猜测位置。
+    # 仅对无文本页调用多模态 VLM 识图或原有 Docling OCR。
     if missing:
         from docling.datamodel.base_models import DocumentStream
         from app.ingestion.parser import _get_converter
 
         for number in missing:
+            vision_text = _vision_extract_page(data, number)
+            if vision_text:
+                result.append(
+                    Document(
+                        page_content=vision_text,
+                        metadata=dict(
+                            source=filename,
+                            page_no=number,
+                            section_path=f"第 {number} 页 · 视觉多模态解析",
+                            boxes=[[0.04, 0.04, 0.96, 0.96]],
+                            ocr=True,
+                            vision=True,
+                        ),
+                    )
+                )
+                continue
             try:
                 source = DocumentStream(name=filename, stream=io.BytesIO(data))
                 parsed = (
@@ -155,6 +171,60 @@ def _merge_page_lines(items: list[Document]) -> list[Document]:
                 )
             )
     return merged
+
+
+def _vision_extract_page(data: bytes, number: int) -> str | None:
+    """可选视觉多模态解析（如 qwen-vl-plus）：抽取扫描页、柱状图与架构图中的文字和数字。"""
+    if (
+        settings.local_mode
+        or not settings.vision_model
+        or not settings.chat_api_key
+    ):
+        return None
+    import base64
+    import logging
+    import httpx
+
+    try:
+        png = render(data, number)
+        b64 = base64.b64encode(png).decode("ascii")
+        url = settings.chat_base_url.rstrip("/") + "/chat/completions"
+        payload = {
+            "model": settings.vision_model,
+            "temperature": 0,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "请完整、忠实地提取这一页企业文档或图表中的所有文字、表格数据、指标数值与架构节点关系，使用简洁的中文 Markdown 输出，不要编造未出现的内容。",
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/png;base64,{b64}"},
+                        },
+                    ],
+                }
+            ],
+        }
+        headers = {"Authorization": f"Bearer {settings.chat_api_key}"}
+        with httpx.Client(timeout=45.0, trust_env=False) as client:
+            resp = client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            body = resp.json()
+        text = (
+            body.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+            .strip()
+        )
+        return text or None
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "PDF 第 %d 页 VLM 多模态解析失败，回退 Docling OCR", number, exc_info=True
+        )
+        return None
 
 
 def render(data: bytes, number: int) -> bytes:

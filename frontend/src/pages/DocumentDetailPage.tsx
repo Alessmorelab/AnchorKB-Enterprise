@@ -9,7 +9,7 @@ import {
   Descriptions,
   Empty,
   Form,
-  List,
+  Input,
   Modal,
   Pagination,
   Popconfirm,
@@ -62,7 +62,7 @@ import {
   isMarkdownMime,
   isPdfMime,
 } from '@/utils/documentFile'
-import {useLibraries} from '@/api/workspace'
+import { api, useLibraries } from '@/api/workspace'
 
 const { Title, Text, Paragraph } = Typography
 
@@ -107,6 +107,7 @@ export function DocumentDetailPage() {
   const {edits:isAdmin,manages}=useLibraries()
 
   const [chunkPage, setChunkPage] = useState(1)
+  const [chunkSearch, setChunkSearch] = useState('')
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null)
   const [tagsModalOpen, setTagsModalOpen] = useState(false)
 
@@ -209,6 +210,37 @@ export function DocumentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['documents'] })
       setTagsModalOpen(false)
     },
+  })
+
+  const updateChunkMutation = useMutation({
+    mutationFn: ({
+      chunkId,
+      content,
+      section_path,
+    }: {
+      chunkId: string
+      content: string
+      section_path: string | null
+    }) =>
+      api<DocumentChunkDetail>(`documents/${id}/chunks/${chunkId}`, 'PATCH', {
+        content,
+        section_path,
+      }),
+    onSuccess: () => {
+      message.success('切片正文已保存并实时重算向量与全文索引')
+      queryClient.invalidateQueries({ queryKey: ['documents', 'detail', id] })
+    },
+    onError: (err) => message.error((err as Error).message || '更新切片失败'),
+  })
+
+  const deleteChunkMutation = useMutation({
+    mutationFn: (chunkId: string) => api(`documents/${id}/chunks/${chunkId}`, 'DELETE'),
+    onSuccess: (_, chunkId) => {
+      message.success('切片已删除')
+      if (activeChunkId === chunkId) setActiveChunkId(null)
+      queryClient.invalidateQueries({ queryKey: ['documents', 'detail', id] })
+    },
+    onError: (err) => message.error((err as Error).message || '删除切片失败'),
   })
 
   const fileQuery = useQuery({
@@ -382,27 +414,54 @@ export function DocumentDetailPage() {
           : <PreviewArea key={doc.file_hash} file={file} mimeType={doc.mime_type} previewUrl={previewUrl} />}
       </Card>
 
-      <Card title="切分结果">
+      <Card
+        title="切分工作台（支持切片检索、在线微调与实时重算向量）"
+        extra={
+          <Input.Search
+            allowClear
+            size="small"
+            placeholder="过滤当前页切片内容或章节"
+            value={chunkSearch}
+            onChange={(e) => setChunkSearch(e.target.value)}
+            style={{ width: 230 }}
+          />
+        }
+      >
         <ChunksSection
           docStatus={doc.status}
           chunksQuery={chunksQuery}
+          search={chunkSearch}
+          canEdit={isAdmin}
           page={chunkPage}
           onPageChange={setChunkPage}
           onPickChunk={setActiveChunkId}
+          onDeleteChunk={(cid) => deleteChunkMutation.mutate(cid)}
         />
       </Card>
 
       <Modal
-        title="Chunk 完整内容"
+        title="切片详情与在线微调"
         open={!!activeChunkId}
         onCancel={() => setActiveChunkId(null)}
         footer={null}
-        width={720}
+        width={760}
       >
         {chunkDetailQuery.isLoading ? (
           <Skeleton active />
         ) : chunkDetailQuery.data ? (
-          <ChunkDetailBody chunk={chunkDetailQuery.data} />
+          <ChunkDetailBody
+            key={`${chunkDetailQuery.data.id}-${chunkDetailQuery.data.chunk_hash}`}
+            chunk={chunkDetailQuery.data}
+            canEdit={isAdmin}
+            saving={updateChunkMutation.isPending}
+            onSave={(content, section_path) =>
+              updateChunkMutation.mutate({
+                chunkId: chunkDetailQuery.data!.id,
+                content,
+                section_path,
+              })
+            }
+          />
         ) : null}
       </Modal>
 
@@ -508,15 +567,21 @@ interface ChunksQueryResult {
 function ChunksSection({
   docStatus,
   chunksQuery,
+  search,
+  canEdit,
   page,
   onPageChange,
   onPickChunk,
+  onDeleteChunk,
 }: {
   docStatus: DocumentRead['status']
   chunksQuery: ChunksQueryResult
+  search: string
+  canEdit: boolean
   page: number
   onPageChange: (p: number) => void
   onPickChunk: (id: string) => void
+  onDeleteChunk: (id: string) => void
 }) {
   if (docStatus !== 'ready') {
     return (
@@ -530,6 +595,15 @@ function ChunksSection({
   if (!data) return <Empty />
 
   const { items, total, stats } = data
+  const kw = search.trim().toLowerCase()
+  const shown = kw
+    ? items.filter(
+        (c) =>
+          c.content_excerpt.toLowerCase().includes(kw) ||
+          (c.section_path ?? '').toLowerCase().includes(kw),
+      )
+    : items
+
   return (
     <>
       {stats ? (
@@ -540,45 +614,76 @@ function ChunksSection({
           <Statistic title="最长" value={stats.max_length} suffix="字符" />
         </Space>
       ) : null}
-      <List<DocumentChunkRead>
-        bordered
-        dataSource={items}
-        renderItem={(chunk) => (
-          <List.Item
-            actions={[
-              <Button
-                key="detail"
-                type="link"
-                onClick={() => onPickChunk(chunk.id)}
+      {shown.length === 0 ? (
+        <Empty description="当前页没有匹配的切片" />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {shown.map((chunk) => (
+            <div
+              key={chunk.id}
+              style={{
+                background: 'var(--obs-surface-2)',
+                border: '1px solid var(--obs-border)',
+                borderRadius: 10,
+                padding: '10px 14px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  marginBottom: 6,
+                  flexWrap: 'wrap',
+                }}
               >
-                查看完整内容
-              </Button>,
-            ]}
-          >
-            <List.Item.Meta
-              title={
-                <Space>
-                  <Text>#{chunk.chunk_index}</Text>
-                  {chunk.page_no ? <Tag>页 {chunk.page_no}</Tag> : null}
+                <Space size={6} wrap>
+                  <Tag color="blue" style={{ margin: 0 }}>
+                    #{chunk.chunk_index}
+                  </Tag>
+                  {chunk.page_no ? <Tag style={{ margin: 0 }}>第 {chunk.page_no} 页</Tag> : null}
                   {chunk.section_path ? (
-                    <Text type="secondary" style={{ fontSize: 12 }}>
+                    <span style={{ fontSize: 12, color: 'var(--obs-muted)' }}>
                       {chunk.section_path}
-                    </Text>
+                    </span>
                   ) : null}
                 </Space>
-              }
-              description={
-                <Paragraph
-                  style={{ marginBottom: 0, color: 'rgba(0,0,0,.65)' }}
-                  ellipsis={{ rows: 2 }}
-                >
-                  {chunk.content_excerpt}
-                </Paragraph>
-              }
-            />
-          </List.Item>
-        )}
-      />
+                <Space size={6}>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={canEdit ? <EditOutlined /> : <EyeOutlined />}
+                    onClick={() => onPickChunk(chunk.id)}
+                  >
+                    {canEdit ? '查看 / 微调' : '查看全文'}
+                  </Button>
+                  {canEdit ? (
+                    <Popconfirm
+                      title="确认删除该切片？"
+                      description="删除后检索将不再命中该段内容。"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => onDeleteChunk(chunk.id)}
+                    >
+                      <Button type="link" size="small" danger icon={<DeleteOutlined />}>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                </Space>
+              </div>
+              <Paragraph
+                style={{ marginBottom: 0, color: 'var(--obs-text)', fontSize: 13, lineHeight: 1.6 }}
+                ellipsis={{ rows: 2 }}
+              >
+                {chunk.content_excerpt}
+              </Paragraph>
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ marginTop: 12, textAlign: 'right' }}>
         <Pagination
           current={page}
@@ -650,29 +755,81 @@ function IngestionTaskCard({ task }: { task: IngestionTaskRead }) {
   )
 }
 
-function ChunkDetailBody({ chunk }: { chunk: DocumentChunkDetail }) {
+function ChunkDetailBody({
+  chunk,
+  canEdit,
+  saving,
+  onSave,
+}: {
+  chunk: DocumentChunkDetail
+  canEdit: boolean
+  saving: boolean
+  onSave: (content: string, sectionPath: string | null) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draftContent, setDraftContent] = useState(chunk.content)
+  const [draftSection, setDraftSection] = useState(chunk.section_path ?? '')
+
   return (
     <div>
-      <Space style={{ marginBottom: 12 }} wrap>
-        <Tag>chunk_index: {chunk.chunk_index}</Tag>
-        {chunk.page_no ? <Tag>页 {chunk.page_no}</Tag> : null}
-        {chunk.section_path ? <Tag>{chunk.section_path}</Tag> : null}
-        <Tag>{chunk.char_count} 字符</Tag>
-        <EvidenceButton documentId={chunk.document_id} chunkId={chunk.id} />
-        <Text type="secondary">hash: {chunk.chunk_hash}</Text>
+      <Space style={{ marginBottom: 12, width: '100%', justifyContent: 'space-between' }} wrap>
+        <Space wrap>
+          <Tag color="blue">#{chunk.chunk_index}</Tag>
+          {chunk.page_no ? <Tag>第 {chunk.page_no} 页</Tag> : null}
+          {chunk.section_path ? <Tag>{chunk.section_path}</Tag> : null}
+          <Tag>{draftContent.length} 字符</Tag>
+          <EvidenceButton documentId={chunk.document_id} chunkId={chunk.id} />
+        </Space>
+        {canEdit && !editing ? (
+          <Button size="small" type="primary" icon={<EditOutlined />} onClick={() => setEditing(true)}>
+            编辑并重算向量
+          </Button>
+        ) : null}
       </Space>
-      <Paragraph
-        style={{
-          whiteSpace: 'pre-wrap',
-          maxHeight: 480,
-          overflow: 'auto',
-          padding: 12,
-          background: '#fafafa',
-          borderRadius: 4,
-        }}
-      >
-        {chunk.content}
-      </Paragraph>
+
+      {editing ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Input
+            value={draftSection}
+            onChange={(e) => setDraftSection(e.target.value)}
+            placeholder="章节路径（可选，如：第一章 / 费用标准）"
+          />
+          <Input.TextArea
+            value={draftContent}
+            onChange={(e) => setDraftContent(e.target.value)}
+            rows={12}
+            style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13 }}
+          />
+          <Space style={{ justifyContent: 'flex-end' }}>
+            <Button onClick={() => setEditing(false)}>取消</Button>
+            <Button
+              type="primary"
+              loading={saving}
+              disabled={!draftContent.trim()}
+              onClick={() => onSave(draftContent, draftSection.trim() || null)}
+            >
+              保存并实时重新向量化
+            </Button>
+          </Space>
+        </div>
+      ) : (
+        <Paragraph
+          style={{
+            whiteSpace: 'pre-wrap',
+            maxHeight: 480,
+            overflow: 'auto',
+            padding: 12,
+            background: 'var(--obs-surface-2)',
+            border: '1px solid var(--obs-border)',
+            color: 'var(--obs-text)',
+            borderRadius: 8,
+            fontSize: 13,
+            lineHeight: 1.65,
+          }}
+        >
+          {chunk.content}
+        </Paragraph>
+      )}
     </div>
   )
 }

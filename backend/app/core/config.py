@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     eval_judge_api_key: str = ""
     input_cny_per_million: float | None = None
     output_cny_per_million: float | None = None
+    # 可选视觉多模态模型（如 qwen-vl-plus），用于扫描页/复杂财务图表 PDF 的补充识图
+    vision_model: str = ""
     local_mode: bool = False
 
     def model_post_init(self, __context) -> None:

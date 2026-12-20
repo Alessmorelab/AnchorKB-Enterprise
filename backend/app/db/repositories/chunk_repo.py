@@ -137,23 +137,78 @@ class DocumentChunkRepository:
         *,
         permission_tags: list[str] | None = None,
     ) -> list[tuple[DocumentChunk, float]]:
-        """中文全文检索 Top-K：plainto_tsquery + ts_rank。
+        """中文全文检索 Top-K：zhparser 去停用词 OR 检索 + ts_rank_cd 词距覆盖打分。
 
-        - 用 chinese_zh 文本搜索配置（zhparser 切词，迁移里建好）
-        - plainto_tsquery：自动把多个词 AND 起来，对用户输入容错最好
-          （"差旅 报销"和"差旅报销"都会切成同一组 token）
-        - 仅命中 status='ready' 文档，避免拿到尚未完成入库的脏 chunk
-        - permission_tags：用户有效权限标签；None / 含 "*" 不限；其他按数组重叠 + 空标签公开
+        旧版 `plainto_tsquery` 会把整句问句（含「多少/分别/是/以及」等虚词）全部用 AND 拼接，
+        导致自然语言长问句在线上频繁返回 0 条。新版先经同一套 chinese_zh 分词器提取有效词元、
+        过滤常见虚词，再构造 OR tsquery 并用 ts_rank_cd(..., 32) 让命中词越多且距离越近的切片排最前。
         """
-        tsquery = func.plainto_tsquery("chinese_zh", query)
+        import re
+        from sqlalchemy import text
+
+        _ZH_STOP = {
+            "的", "了", "是", "在", "有", "和", "与", "及", "或", "为", "对", "按", "被", "把",
+            "从", "到", "将", "给", "由", "中", "上", "下", "里", "等", "之", "于", "而", "且",
+            "多少", "什么", "怎么", "如何", "哪些", "哪个", "哪一", "是否", "能否", "可以",
+            "需要", "应该", "分别", "以及", "同时", "并且", "如果", "假如", "请问", "帮我",
+            "一下", "一个", "这个", "那个", "这些", "那些", "目前", "现在", "具体", "相关",
+            "根据", "结合", "综合", "对比", "比较", "分析", "计算", "说明", "介绍", "查询",
+            "属于", "归属", "涉及", "针对", "关于", "对于", "按照", "依据", "通过", "进行",
+            "规定", "要求", "标准", "情况", "方面", "问题", "内容", "信息", "数据", "资料",
+        }
         if settings.local_mode:
             from app.ingestion.local import terms
 
-            words = sorted(terms(query))[:128]
-            if not words:
-                return []
-            tsquery = func.to_tsquery("chinese_zh", " | ".join(words))
-        rank_expr = func.ts_rank(DocumentChunk.content_tsv, tsquery)
+            raw_words = sorted(terms(query))[:128]
+        else:
+            lex_rows = (
+                await self.session.execute(
+                    text(
+                        "SELECT unnest(tsvector_to_array(to_tsvector('chinese_zh', :q)))"
+                    ),
+                    {"q": query},
+                )
+            ).scalars().all()
+            raw_words = [str(w) for w in lex_rows]
+            # 补充英文/数字/产品代号（如 P8 / GPU / QPS / 2025 / 600）防止中文分词遗漏
+            for tok in re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{1,20}|\d+(?:\.\d+)?", query):
+                raw_words.append(tok.lower())
+
+        clean_words: list[str] = []
+        seen: set[str] = set()
+        for w in raw_words:
+            tok = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff_]+", "", w).strip().lower()
+            if not tok or tok in seen or tok in _ZH_STOP:
+                continue
+            if len(tok) == 1 and not tok.isdigit():
+                continue
+            seen.add(tok)
+            clean_words.append(tok)
+            if len(clean_words) >= 24:
+                break
+
+        if not clean_words:
+            return []
+
+        from sqlalchemy import case
+
+        tsquery = func.to_tsquery("chinese_zh", " | ".join(clean_words))
+        # 结合「去重命中词数」与 ts_rank_cd：防止单个高频词（如公司法里反复出现的「股东」）压过同时命中 6~7 个查询词的正文
+        distinct_hits = sum(
+            case(
+                (
+                    DocumentChunk.content_tsv.op("@@")(
+                        func.to_tsquery("chinese_zh", w)
+                    ),
+                    1.0,
+                ),
+                else_=0.0,
+            )
+            for w in clean_words
+        )
+        rank_expr = distinct_hits * 0.35 + func.ts_rank_cd(
+            DocumentChunk.content_tsv, tsquery, 32
+        )
         conditions: list[ColumnElement[bool]] = [
             Document.status == "ready",
             _published(),
@@ -215,7 +270,9 @@ class DocumentChunkRepository:
         rows = (await self.session.execute(stmt)).all()
         return [(chunk, float(dist)) for chunk, dist in rows]
 
-    async def all_visible(self, ids: set[UUID], permissions: list[str]) -> bool:
+    async def all_visible(
+        self, ids: set[UUID] | dict[UUID, str], permissions: list[str]
+    ) -> bool:
         stmt = (
             select(func.count(DocumentChunk.id))
             .join(Document, Document.id == DocumentChunk.document_id)
@@ -224,6 +281,18 @@ class DocumentChunkRepository:
         condition = _permission_where(permissions)
         if condition is not None:
             stmt = stmt.where(condition)
+        if isinstance(ids, dict):
+            from app.retrieval.evidence import valid_projections
+
+            visible = set(
+                await self.session.scalars(
+                    stmt.with_only_columns(DocumentChunk.id, maintain_column_froms=True)
+                )
+            )
+            missing = {k: v for k, v in ids.items() if k not in visible}
+            return len(
+                await valid_projections(self.session, permissions, missing)
+            ) == len(missing)
         return await self.session.scalar(stmt) == len(ids)
 
     async def count_visible(

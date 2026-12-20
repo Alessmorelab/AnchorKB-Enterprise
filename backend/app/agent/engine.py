@@ -23,6 +23,7 @@ from app.agent.tools import (
     ToolExecutionResult,
     merge_evidence_pool,
     run_calculate,
+    run_global_summary,
     run_graph_traverse,
     run_hybrid_search,
     run_wiki_lookup,
@@ -37,16 +38,26 @@ from app.workflows.rag_state import RAGState
 
 logger = get_logger(__name__)
 
-ToolName = Literal["hybrid_search", "graph_traverse", "wiki_lookup", "calculate"]
+ToolName = Literal[
+    "hybrid_search",
+    "graph_traverse",
+    "wiki_lookup",
+    "calculate",
+    "global_summary",
+]
 
 _ANALYTICAL_RE = re.compile(
-    r"对比|比较|分别|计算|同比|环比|增长率|费用率|变化|差额|冲突|变更|调整|影响|上下游|依赖|以及|同时|并且|哪些层级"
+    r"对比|比较|分别|计算|同比|环比|增长率|费用率|变化|差额|冲突|变更|调整|影响|上下游|依赖|以及|同时|并且|哪些层级|哪个团队|负责.*(?:事故|复盘|系统|审批)|折后|实付|每年.*折旧|归属.*股|如果.*(?:还|又|且|再)"
+)
+
+_FAST_PATH_BLOCK_RE = re.compile(
+    r"和|与|及|、|对比|比较|分别|以及|同时|如果|假如|计算|多少.*多少|谁.*谁|哪.*哪|团队|依赖|冲突|变更|折旧|折扣|审批|分红|经审计|全年"
 )
 
 
 class ToolCallSpec(BaseModel):
     tool: ToolName = Field(
-        description="工具名称：hybrid_search / graph_traverse / wiki_lookup / calculate"
+        description="工具名称：hybrid_search / graph_traverse / wiki_lookup / calculate / global_summary"
     )
     query: str = Field(
         min_length=1,
@@ -123,10 +134,12 @@ _PLAN_SYSTEM = """你是企业级知识库 AI Agent 的任务规划器（Planner
 2. graph_traverse(query=实体名)：遍历知识图谱 1~2 跳关系，适合查系统上下游依赖、团队归属、负责人、制度关联。
 3. wiki_lookup(query=主题/实体名)：查阅已编译 Wiki 词条并自动检测是否存在待审批冲突/最新变更通知（如组织架构调整、维护团队变更）。
 4. calculate(query=纯数学表达式)：精确数值计算器（只支持数字和 +-*/() 等运算符）。首轮若尚未拿到原文数字，不要猜测数字，先用 hybrid_search 查原文。
+5. global_summary(query=宏观主题)：GraphRAG 全局社区摘要（Global Search），当问题要求「通盘总结/汇总全公司所有制度/梳理全部合规红线或核心体系」等宏观跨库综述时调用，可跨多文档与知识社区采集代表证据。
 
 规划原则：
 - 单点简单问题：complexity="simple"，1 个子目标，1 次 hybrid_search（若涉及团队/变更/依赖可顺带加 1 次 wiki_lookup 或 graph_traverse）。
 - 复合多问/跨文档问题：complexity="multi_hop"，把每个子问题拆成独立子目标，并用多个并行的 hybrid_search 分别检索，避免把不相关主题混在一条 query 里互相干扰。
+- 当问题同时涉及「国家法律法规」与「公司内部流程/制度/SOP」（例如劳动合同法条款 + 公司离职/入职/报销申请流程），必须拆成 2 个并行 hybrid_search，分别检索法律原文与公司内部 SOP/制度（必要时用 doc_filter 区分）。
 - 无论是否调用 graph_traverse 或 wiki_lookup，首轮工具调用中应始终至少包含 1 次 hybrid_search，确保原始文档完整正文与表格进入证据池。
 - 财务对比/占比/折旧/股权/赔偿金等计算类问题：complexity="analytical"，首轮先并发检索所需原始数值，留待下一轮反思阶段调用 calculate 精确计算。"""
 
@@ -134,11 +147,11 @@ _REFLECT_SYSTEM = """你是企业级知识库 AI Agent 的语义反思器（Refl
 你会看到用户原问题、已拆解的子目标、当前证据池中检索到的文档标题与原文摘要，以及前序工具笔记。
 请严格基于真实内容判断：
 
-1. 如果所有子目标都已有足够原文证据（且不需要再做数值计算），立即输出 action="proceed"，避免无意义的重复检索。
-2. 如果某个子目标仍缺证据，或已查到原始数字但问题明确要求计算（同比/占比/费用率/差额/股数/赔偿金等）且尚未调用 calculate，输出 action="tool_calls" 并给出 1~3 个精准补充工具调用：
-   - 补查缺失文档/条款 → 用不同关键词或具体实体调 hybrid_search / graph_traverse / wiki_lookup；注意 wiki_lookup 和 graph_traverse 只能传实体/主题名，严禁传入 `.md`/`.pdf` 文件名；
-   - 精确数值计算 → 调 calculate，query 必须是纯数学表达式（如 "(382.51 / 1620.80 - 647.38 / 2864.50) * 100"），严禁包含中文单位或文字。
-3. 只有在已经检索过但证据池与问题核心实体/主题完全无关（例如询问外部公司、天气、私人隐私或知识库明确未收录的领域）时，才输出 action="refuse"。不要轻易误拒答，只要证据池里已有部分相关原文且还有补查空间，优先 tool_calls 或 proceed。"""
+1. **隐式桥接多跳（关键能力）**：如果问题需要「先从文档 A 找出中间实体/团队/系统/金额档位，再去查文档 B」（例如：先查出某系统的维护团队是「云杉团队」，再去查「云杉团队」相关的 P1 事故复盘或整改要求；或先查出旗舰版刊例价 1,280,000 元，再去查折扣审批红线并计算折后价），一旦你在首轮证据里发现了新的中间实体、人名、系统名或具体数字，而对应后续子目标尚未查到原文，**必须**输出 action="tool_calls"，用新发现的中间实体词发起精准 `hybrid_search` / `graph_traverse`！
+2. **精确数值计算**：如果问题明确要求计算具体数值（折后实付价、年折旧额、同比/环比差额、费用率变化、归属股数、赔偿金额等），且证据池已经拿到所需原始参数、但工具笔记里还没有对应的 `[沙箱计算]` 结果，**必须**输出 action="tool_calls" 调用 `calculate`，query 必须是纯数学表达式（如 `1280000 * 0.7` 或 `(2400 * (1 - 0.05)) / 4`），严禁包含中文单位或文字。
+3. **证据充分立即放行**：如果所有子目标都已有明确原文证据（且所需计算均已完成），立即输出 action="proceed"，避免无意义的重复检索。
+4. **严格时间/范围陷阱识别（防幻觉）**：仔细核对问题要求的**年份/期间/主体/状态**（如「2026 年全年经审计利润」「海外子公司」「2026 年度分红方案」）。如果证据池里只有近似但范围不符的材料（如只有 2026 半年报、管理层业绩指引或 2025 年数据），绝不能张冠李戴，直接输出 action="refuse"！
+5. **工具参数约束**：`wiki_lookup` 和 `graph_traverse` 只能传实体或主题名称，严禁传入 `.md`/`.pdf` 文件名。"""
 
 
 def emit_live_step(step: dict) -> None:
@@ -200,6 +213,49 @@ async def plan_agent_step(state: RAGState) -> RAGState:
     # Round 2+：Reflector 已在 observe_context 填好 pending_tool_calls，直接进入 retrieve
     if state.get("agent_plan_done"):
         return {"agent_steps": steps}
+
+    # 简单短单问快路径：跳过首轮 Planner LLM，直接发起混合检索压低延迟（若首轮证据不足仍会进 Reflector 补救）
+    if (
+        len(question) <= 22
+        and question.count("？") + question.count("?") <= 1
+        and not _ANALYTICAL_RE.search(question)
+        and not _FAST_PATH_BLOCK_RE.search(question)
+    ):
+        calls = [
+            {
+                "tool": "hybrid_search",
+                "query": question,
+                "doc_filter": None,
+                "reason": "单点短问句快路径直检",
+            }
+        ]
+        step = {
+            "round": 1,
+            "action": "plan",
+            "tool": "planner",
+            "thought": "识别为单点直查短问句，启用低延迟直检快路径",
+            "reason": "跳过多余规划耗时，直接混合检索并由反思器兜底",
+            "route": "original",
+            "query": question,
+            "sub_goals": [question],
+            "observation": f"hybrid_search({question[:24]})",
+            "duration_ms": 0,
+            "status": "done",
+        }
+        steps.append(step)
+        emit_live_step(step)
+        return {
+            "agent_steps": steps,
+            "agent_plan_done": True,
+            "agent_complexity": "simple",
+            "sub_goals": [question],
+            "pending_tool_calls": calls,
+            "route": "original",
+            "multi_queries": None,
+            "evidence_pool": dict(state.get("evidence_pool") or {}),
+            "tool_chunk_groups": list(state.get("tool_chunk_groups") or []),
+            "tool_notes": list(state.get("tool_notes") or []),
+        }
 
     t0 = time.perf_counter()
     try:
@@ -279,6 +335,8 @@ async def _dispatch_tool(
         return await run_wiki_lookup(query, permissions, reason=reason)
     if tool == "calculate":
         return await run_calculate(query, reason=reason)
+    if tool == "global_summary":
+        return await run_global_summary(query, permissions, reason=reason)
     return await run_hybrid_search(
         query, permissions, doc_filter=doc_filter, reason=reason
     )

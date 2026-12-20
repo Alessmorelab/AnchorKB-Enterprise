@@ -115,7 +115,7 @@ async def experiments(admin: CurrentAdmin, session: DbSession):
         select(Experiment)
         .where(Experiment.library_id == base_id.get())
         .order_by(Experiment.created_at.desc())
-        .limit(10)
+        .limit(30)
     )
     return dict(
         datasets=dict(list_datasets()),
@@ -148,14 +148,22 @@ async def compare(
 
 
 @router.delete("/experiments/{eid}")
-async def cancel(eid: UUID, admin: CurrentAdmin, session: DbSession):
+async def cancel_or_delete(
+    eid: UUID,
+    admin: CurrentAdmin,
+    session: DbSession,
+    force: bool = False,
+):
     item = await session.get(Experiment, eid)
     if not item or item.library_id != base_id.get():
         raise NotFoundError()
-    if item.details["status"] == "running":
+    if item.details.get("status") == "running" and not force:
         item.details = {**item.details, "status": "cancelled"}
+        await session.commit()
+        return {"status": "cancelled"}
+    await session.delete(item)
     await session.commit()
-    return {"status": item.details["status"]}
+    return {"status": "deleted"}
 
 
 class Mapping(BaseModel):
