@@ -1,0 +1,186 @@
+{
+  "total_files": 20,
+  "total_bytes": 9625053,
+  "files": [
+    {
+      "filename": "pgvector-README.md",
+      "url": "https://raw.githubusercontent.com/pgvector/pgvector/master/README.md",
+      "category": "database",
+      "description": "pgvector 官方完整文档（距离运算符、HNSW/IVFFlat 参数、iterative_scan、向量类型上限）",
+      "size_bytes": 42131,
+      "sha256": "836be9142b10f1f20b703f8958c638ca46e9886260f6ea6241b34f2b9a7c63d5",
+      "status": "cached"
+    },
+    {
+      "filename": "fastapi-zh-oauth2-jwt.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/tutorial/security/oauth2-jwt.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：OAuth2 密码流与 JWT 鉴权",
+      "size_bytes": 10169,
+      "sha256": "80061e6b9a5d1dbd9f47b59c6fbf45c254dfa14ee17acad99f358810ad19a479",
+      "status": "cached"
+    },
+    {
+      "filename": "fastapi-zh-async.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/async.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：并发与 async / await 原理",
+      "size_bytes": 22395,
+      "sha256": "dedbe9a8740b769f7a0bbab8d6e6ace535749f79eba005b33f641b1afe8108b0",
+      "status": "cached"
+    },
+    {
+      "filename": "fastapi-zh-deployment-concepts.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/deployment/concepts.md",
+      "category": "deployment",
+      "description": "FastAPI 中文官方教程：生产部署核心概念（HTTPS、多进程、重启、内存、复制）",
+      "size_bytes": 17229,
+      "sha256": "06055ec750479af6220bab0dee84668b25ae7d9f071b0814755ae15f033007eb",
+      "status": "cached"
+    },
+    {
+      "filename": "fastapi-zh-dependencies.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/tutorial/dependencies/index.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：依赖注入系统（Depends）原理与用法",
+      "size_bytes": 8833,
+      "sha256": "480441f352f8ce0e9135caeef28136ac51f1f03d8d030123aa8b3e147e325e5f",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "fastapi-zh-bigger-apps.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/tutorial/bigger-applications.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：大型多文件应用与 APIRouter 组织",
+      "size_bytes": 20522,
+      "sha256": "20a1e2df6d1cf9b32168d983815d5b25f9c8227d83ddc4b69441c5097121636b",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "fastapi-zh-settings.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/advanced/settings.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：Pydantic Settings 环境变量配置与 lru_cache",
+      "size_bytes": 11236,
+      "sha256": "bb4277eb76593ec8da7161205dd1230294fe3cf13db52ebe81777ef6a2bb42a9",
+      "status": "cached"
+    },
+    {
+      "filename": "fastapi-zh-middleware.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/tutorial/middleware.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：中间件执行顺序与请求耗时头",
+      "size_bytes": 3783,
+      "sha256": "b1073c0396477c0062b2046b61f432298896f625c71e6ca52f8f3a32e505136e",
+      "status": "cached"
+    },
+    {
+      "filename": "fastapi-zh-background-tasks.md",
+      "url": "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/zh/docs/tutorial/background-tasks.md",
+      "category": "backend",
+      "description": "FastAPI 中文官方教程：后台任务与 Celery 适用边界",
+      "size_bytes": 4188,
+      "sha256": "3b603f928f4db0e4c30dcd60c3036161f642490a20f3929add79ca7e91963a5f",
+      "status": "cached"
+    },
+    {
+      "filename": "redis-py-README.md",
+      "url": "https://raw.githubusercontent.com/redis/redis-py/master/README.md",
+      "category": "cache",
+      "description": "redis-py 官方文档（连接池、Pipeline、Pub/Sub、异步与 Cluster）",
+      "size_bytes": 16591,
+      "sha256": "5432235d69ec117dd0c7488247e3462a98188a3b0830a442fb70ce79ad35ffab",
+      "status": "cached"
+    },
+    {
+      "filename": "celery-userguide-tasks.md",
+      "url": "https://raw.githubusercontent.com/celery/celery/main/docs/userguide/tasks.rst",
+      "category": "queue",
+      "description": "Celery 官方任务指南（重试策略、acks_late、软/硬超时、幂等与状态）",
+      "size_bytes": 80754,
+      "sha256": "b1c63633ef8f451716f0405ec211e60740ecbc357ae22f65a3f42ac6820df1a7",
+      "status": "cached"
+    },
+    {
+      "filename": "celery-userguide-optimizing.md",
+      "url": "https://raw.githubusercontent.com/celery/celery/main/docs/userguide/optimizing.rst",
+      "category": "queue",
+      "description": "Celery 官方调优指南（prefetch_multiplier、内存泄漏、broker 连接池）",
+      "size_bytes": 16489,
+      "sha256": "58dc8fc8cb4312169936a94e98e2c4d019f871a7e858ab3058d761861d0b1c56",
+      "status": "cached"
+    },
+    {
+      "filename": "langgraph-README.md",
+      "url": "https://raw.githubusercontent.com/langchain-ai/langgraph/main/README.md",
+      "category": "agent",
+      "description": "LangGraph 官方文档（状态图、持久化、人机协同、流式执行）",
+      "size_bytes": 6395,
+      "sha256": "3a13e257af1216962d53d72414a7f44ac1fc5cea34d994bdff60ea2a3b045933",
+      "status": "cached"
+    },
+    {
+      "filename": "postgresql16-indexes-types.html",
+      "url": "https://www.postgresql.org/docs/16/indexes-types.html",
+      "category": "database",
+      "description": "PostgreSQL 16 官方 HTML 文档：索引类型详解（B-Tree/Hash/GiST/SP-GiST/GIN/BRIN）",
+      "size_bytes": 24651,
+      "sha256": "8c0c54448fde0faa1f742855b0a9e58ef7188eafc9607bd7065a5e1447fbbbef",
+      "status": "cached"
+    },
+    {
+      "filename": "postgresql16-textsearch-controls.html",
+      "url": "https://www.postgresql.org/docs/16/textsearch-controls.html",
+      "category": "database",
+      "description": "PostgreSQL 16 官方 HTML 文档：全文检索控制（to_tsvector/plainto_tsquery/ts_rank/高亮）",
+      "size_bytes": 45322,
+      "sha256": "e6ca66282d9e156076ef0b582a9611a2e00065e838a26be680bc56eed49bbcb9",
+      "status": "cached"
+    },
+    {
+      "filename": "postgresql16-mvcc-intro.html",
+      "url": "https://www.postgresql.org/docs/16/transaction-iso.html",
+      "category": "database",
+      "description": "PostgreSQL 16 官方 HTML 文档：事务隔离级别（Read Committed / Repeatable Read / Serializable）",
+      "size_bytes": 45659,
+      "sha256": "ac5d1c6c60076a643d99982e6b0b6c131eb11396625d078907dc8cedcb868b8d",
+      "status": "cached"
+    },
+    {
+      "filename": "postgresql16-routine-vacuuming.html",
+      "url": "https://www.postgresql.org/docs/16/routine-vacuuming.html",
+      "category": "database",
+      "description": "PostgreSQL 16 官方 HTML 文档：VACUUM、Autovacuum 与事务 ID 回卷防护",
+      "size_bytes": 64402,
+      "sha256": "545b0932f93127fb3d50ba6de0cf575a960d3f717231d906c263f5e53a1196a1",
+      "status": "fetched (1.3s)"
+    },
+    {
+      "filename": "arxiv-2005.11401-RAG.pdf",
+      "url": "https://arxiv.org/pdf/2005.11401.pdf",
+      "category": "paper",
+      "description": "Lewis et al. (2020) Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "size_bytes": 885323,
+      "sha256": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "status": "cached"
+    },
+    {
+      "filename": "arxiv-2404.16130-GraphRAG.pdf",
+      "url": "https://arxiv.org/pdf/2404.16130.pdf",
+      "category": "paper",
+      "description": "Edge et al. (2024) From Local to Global: A Graph RAG Approach to Query-Focused Summarization",
+      "size_bytes": 6893854,
+      "sha256": "730f1a9f38d16689900969a3eeeb1b31e45eda1dcc1f37a043afa90aff76c867",
+      "status": "cached"
+    },
+    {
+      "filename": "arxiv-2310.11511-SelfRAG.pdf",
+      "url": "https://arxiv.org/pdf/2310.11511.pdf",
+      "category": "paper",
+      "description": "Asai et al. (2023) Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+      "size_bytes": 1405127,
+      "sha256": "d9eaa1398abac0df67a9d0933a5bf8b6d9d83d2e72da2a486073cd842dd52978",
+      "status": "cached"
+    }
+  ]
+}

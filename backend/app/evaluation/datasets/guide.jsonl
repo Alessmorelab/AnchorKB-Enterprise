@@ -1,0 +1,3 @@
+{"id":"room","question":"会议室预约时间最长是多久？","expected_answer":"两小时","expected_keywords":["两小时"],"expected_document_names":["guide.md"]}
+{"id":"device","question":"设备借用期限是多久？","expected_answer":"七天","expected_keywords":["七天"],"expected_document_names":["guide.md"]}
+{"id":"unknown","question":"火星公转周期是多少？","should_refuse":true}

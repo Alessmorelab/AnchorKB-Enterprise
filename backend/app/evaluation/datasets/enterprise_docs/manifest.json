@@ -1,0 +1,842 @@
+{
+  "corpus_name": "enterprise_standard",
+  "total_files": 64,
+  "total_bytes": 9442061,
+  "departments": [
+    "finance",
+    "governance",
+    "hr",
+    "legal",
+    "security"
+  ],
+  "files": [
+    {
+      "filename": "中华人民共和国劳动合同法(2012修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E5%8A%B3%E5%8A%A8%E5%90%88%E5%90%8C%E6%B3%95%282012-12-28%29.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "劳动合同订立、试用期上限、解除终止、经济补偿 N/2N、竞业限制与劳务派遣",
+      "pdf_page_limit": null,
+      "size_bytes": 35020,
+      "sha256": "35b23c0e602e99f08d3f0491a576cc61ef44bb3ddee9bcf853a04992541701e6",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国劳动法(2018修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E5%8A%B3%E5%8A%A8%E6%B3%95%282018-12-29%29.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "工作时间、加班工资倍数（150%/200%/300%）、休息休假与女职工保护",
+      "pdf_page_limit": null,
+      "size_bytes": 25052,
+      "sha256": "7889a77c4ab3def068bd398c53bdb1f1887d287d92513970cd8f52ab40a8065f",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国个人信息保护法(2021).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E8%A1%8C%E6%94%BF%E6%B3%95/%E4%B8%AA%E4%BA%BA%E4%BF%A1%E6%81%AF%E4%BF%9D%E6%8A%A4%E6%B3%95%282021-08-20%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal",
+        "security"
+      ],
+      "description": "敏感个人信息处理、跨境传输、数据主体权利与最高 5000 万/5% 营业额罚则",
+      "pdf_page_limit": null,
+      "size_bytes": 27331,
+      "sha256": "b18630c690cd53cf5b73143a3dd4066ca7107dc6c7c2b7997cd566a0dc118cfd",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国数据安全法(2021).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E8%A1%8C%E6%94%BF%E6%B3%95/%E6%95%B0%E6%8D%AE%E5%AE%89%E5%85%A8%E6%B3%95%282021-06-10%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal",
+        "security"
+      ],
+      "description": "数据分类分级保护、重要数据风险评估、数据安全负责人与违规处罚",
+      "pdf_page_limit": null,
+      "size_bytes": 16485,
+      "sha256": "0a2a7f9fc11a33b6611718f7ee9e8b82f4edc44481021e9e11a87516356302bf",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国网络安全法(2025修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E8%A1%8C%E6%94%BF%E6%B3%95/%E7%BD%91%E7%BB%9C%E5%AE%89%E5%85%A8%E6%B3%95%282025-10-28%29.md",
+      "department": "security",
+      "permission_tags": [
+        "legal",
+        "security"
+      ],
+      "description": "等保制度、关键信息基础设施、日志留存不少于六个月与 2025 最新修订罚则",
+      "pdf_page_limit": null,
+      "size_bytes": 32438,
+      "sha256": "132d14e4fa1b749fcdd3776154d1e8a9f857b8359e9a13688cfde7b793e5dad2",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国公司法(2023修订).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E5%85%AC%E5%8F%B8%E6%B3%95%282023-12-29%29.md",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "finance"
+      ],
+      "description": "2024-07-01 施行新公司法：五年认缴出资期限、审计委员会、股东知情权与董监高责任",
+      "pdf_page_limit": null,
+      "size_bytes": 95328,
+      "sha256": "d9787fa78dc36f6d5825e34096fb207dcc706f9fbcc28b0dcc4b2c03d04d1769",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国会计法(2024修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%BC%9A%E8%AE%A1%E6%B3%95%282024-06-28%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "2024 最新修正会计法：电子会计凭证、内部会计监督、财务造假法律责任",
+      "pdf_page_limit": null,
+      "size_bytes": 19502,
+      "sha256": "ec73255686521f2f3a9e1c632136f3ee457f71ffaa2ed93d33c4faaebe07145e",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国招标投标法(2017修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E6%8B%9B%E6%A0%87%E6%8A%95%E6%A0%87%E6%B3%95%282017-12-27%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "必须招标范围、开标评标委员会构成、中标公示与串通投标法律责任",
+      "pdf_page_limit": null,
+      "size_bytes": 22680,
+      "sha256": "d38b229d97030e46e642ea0ab3063ca85afb10d30db06975de9d98854b3b9e83",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国反不正当竞争法(2025修订).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E5%8F%8D%E4%B8%8D%E6%AD%A3%E5%BD%93%E7%AB%9E%E4%BA%89%E6%B3%95%282025-06-27%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "商业秘密保护、商业贿赂、虚假宣传与 2025 最新网络不正当竞争条款",
+      "pdf_page_limit": null,
+      "size_bytes": 17591,
+      "sha256": "cf6b19bf8e68dd9b5d270e9df7a52e40dbda6b1f38ce2dd80b6cd50617bd390d",
+      "status": "cached"
+    },
+    {
+      "filename": "国务院公司法注册资本登记管理规定(2024).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E8%A1%8C%E6%94%BF%E6%B3%95%E8%A7%84/%E5%9B%BD%E5%8A%A1%E9%99%A2%E5%85%B3%E4%BA%8E%E5%AE%9E%E6%96%BD%E3%80%8A%E5%85%AC%E5%8F%B8%E6%B3%95%E3%80%8B%E6%B3%A8%E5%86%8C%E8%B5%84%E6%9C%AC%E7%99%BB%E8%AE%B0%E7%AE%A1%E7%90%86%E5%88%B6%E5%BA%A6%E7%9A%84%E8%A7%84%E5%AE%9A%282024-07-01%29.md",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "finance"
+      ],
+      "description": "存量公司出资期限过渡期（3年调整期）与明显异常出资监管规则",
+      "pdf_page_limit": null,
+      "size_bytes": 2734,
+      "sha256": "f9f989da3bb29efabbb3e5cdd6895e097714de1a403fb91c36abb2ad57ac476a",
+      "status": "cached"
+    },
+    {
+      "filename": "中华人民共和国企业所得税法(2018修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%BC%81%E4%B8%9A%E6%89%80%E5%BE%97%E7%A8%8E%E6%B3%95%282018-12-29%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "企业所得税税率（25%/高新15%）、应纳税所得额、研发费用加计扣除与税收优惠",
+      "pdf_page_limit": null,
+      "size_bytes": 16842,
+      "sha256": "c85462127d30a9e6155f222eff9cce1f85f2a25f30898c81d7bdcfc87e98a642",
+      "status": "fetched (0.8s)"
+    },
+    {
+      "filename": "中华人民共和国个人所得税法(2018修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%B8%AA%E4%BA%BA%E6%89%80%E5%BE%97%E7%A8%8E%E6%B3%95%282018-08-31%29.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr",
+        "finance"
+      ],
+      "description": "综合所得起征点、专项附加扣除、代扣代缴与汇算清缴规则",
+      "pdf_page_limit": null,
+      "size_bytes": 13159,
+      "sha256": "1982e13b955e699b5d7d5ad09f775ae0200d532295c4bcb370bfbaf9b2b27796",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国增值税法(2024).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E5%A2%9E%E5%80%BC%E7%A8%8E%E6%B3%95%282024-12-25%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "2024 最新通过增值税法：税率档次、进项税额抵扣与留抵退税",
+      "pdf_page_limit": null,
+      "size_bytes": 13580,
+      "sha256": "3539a13b17837ae4e872b40f598c23717884177496c5ec5f80f4df5b98c31a4f",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "中华人民共和国税收征收管理法(2015修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E7%A8%8E%E6%94%B6%E5%BE%81%E6%94%B6%E7%AE%A1%E7%90%86%E6%B3%95%282015-04-24%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "税务登记、账簿凭证管理、税款滞纳金与税务稽查法律责任",
+      "pdf_page_limit": null,
+      "size_bytes": 33901,
+      "sha256": "5488ee04ed1056668a8737559addbf89417d95165a8137ef36d68bc6162094e9",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国审计法(2021修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E5%AE%A1%E8%AE%A1%E6%B3%95%282021-10-23%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "审计监督权限、内部审计指导与财务收支合规审查",
+      "pdf_page_limit": null,
+      "size_bytes": 19360,
+      "sha256": "a3232f25bc62ba22dc7f85cfa99aff3f3cdcde7fdd1fd99d45eeafaceeb5febe",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "中华人民共和国社会保险法(2018修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E7%A4%BE%E4%BC%9A%E4%BF%9D%E9%99%A9%E6%B3%95%282018-12-29%29.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "养老、医疗、工伤、失业、生育五险缴费义务与待遇享受条件",
+      "pdf_page_limit": null,
+      "size_bytes": 30852,
+      "sha256": "193b78b64dd8c0930cf5abb6575198839f8874c8568c0c2a8b3bce834e24244d",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国工会法(2021修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E5%B7%A5%E4%BC%9A%E6%B3%95%282021-12-24%29.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr"
+      ],
+      "description": "企业工会组织建设、民主管理、职工代表大会与工会经费规定",
+      "pdf_page_limit": null,
+      "size_bytes": 19787,
+      "sha256": "9eed87953ad8c4216295f3437a938acb438fe8cb34aad651458f474c8f64c3ec",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国安全生产法(2021修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E5%AE%89%E5%85%A8%E7%94%9F%E4%BA%A7%E6%B3%95%282021-06-10%29.md",
+      "department": "governance",
+      "permission_tags": [],
+      "description": "生产经营单位主体责任、安全培训、隐患排查治理与事故应急救援",
+      "pdf_page_limit": null,
+      "size_bytes": 59723,
+      "sha256": "9be6c2547f73bcabb2a8f66a127bc4d81c900296d829cba41d4f97f8e72276d1",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国职业病防治法(2018修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E8%81%8C%E4%B8%9A%E7%97%85%E9%98%B2%E6%B2%BB%E6%B3%95%282018-12-29%29.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr"
+      ],
+      "description": "劳动过程防护、职业健康检查、职业病诊断与用人单位保障责任",
+      "pdf_page_limit": null,
+      "size_bytes": 42096,
+      "sha256": "83f1fd5bb19ac09b49591b92ffd437b5f716d9e607af95cacfbe8c9c602c993f",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "中华人民共和国专利法(2020修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E4%B8%93%E5%88%A9%E6%B3%95%282020-10-17%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "职务发明创造归属、专利授权条件、保护期限与惩罚性赔偿",
+      "pdf_page_limit": null,
+      "size_bytes": 33148,
+      "sha256": "c3d7809bafbe7574158b049a46d941beb56be8429328ffe6322cc5b32106aee3",
+      "status": "fetched (0.7s)"
+    },
+    {
+      "filename": "中华人民共和国著作权法(2020修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E8%91%97%E4%BD%9C%E6%9D%83%E6%B3%95%282020-11-11%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "软件与职务作品著作权归属、合理使用边界与侵权赔偿规则",
+      "pdf_page_limit": null,
+      "size_bytes": 32202,
+      "sha256": "ac1beec60120d1e0a3ac6fc55c8966cb7d2a169306bb33c7a59834844276da30",
+      "status": "fetched (1.7s)"
+    },
+    {
+      "filename": "中华人民共和国商标法(2026修订).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E5%95%86%E6%A0%87%E6%B3%95%282026-06-26%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "2026 最新商标法：商标注册、使用许可、驰名商标保护与侵权责任",
+      "pdf_page_limit": null,
+      "size_bytes": 42052,
+      "sha256": "9be82e2c8f03733b9fdaae47c89ad3e6835890ea3a11bf5cedda511282ef80f1",
+      "status": "fetched (0.9s)"
+    },
+    {
+      "filename": "中华人民共和国电子签名法(2019修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E7%94%B5%E5%AD%90%E7%AD%BE%E5%90%8D%E6%B3%95%282019-04-23%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "数据电文书面效力、可靠电子签名条件与电子合同认证规范",
+      "pdf_page_limit": null,
+      "size_bytes": 12213,
+      "sha256": "95fbbd8890ec27e1f84b9b0f17c0cda4727ccf926076e41db34b7e5d135ebda2",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国电子商务法(2018).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E7%94%B5%E5%AD%90%E5%95%86%E5%8A%A1%E6%B3%95%282018-08-31%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "电商平台合规义务、电子发票、算法推荐与消费者权益保护",
+      "pdf_page_limit": null,
+      "size_bytes": 30094,
+      "sha256": "32683ce963a80d04cc43a4e5789bac88a788b383759f72de9bff79fd97c32432",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国消费者权益保护法(2013修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E6%B6%88%E8%B4%B9%E8%80%85%E6%9D%83%E7%9B%8A%E4%BF%9D%E6%8A%A4%E6%B3%95%282013-10-25%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "七日无理由退货、欺诈退一赔三与消费者个人信息保护规则",
+      "pdf_page_limit": null,
+      "size_bytes": 23806,
+      "sha256": "614b5e84ec7b7e73582e418d7d3cebd02f6e1d794a614e803a9b94fe6503caa4",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国反垄断法(2022修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E5%8F%8D%E5%9E%84%E6%96%AD%E6%B3%95%282022-06-24%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "垄断协议、滥用市场支配地位、经营者集中申报与平台算法反垄断",
+      "pdf_page_limit": null,
+      "size_bytes": 24627,
+      "sha256": "c78a39358604535e67ffc017db311caf5d82d17578bd369fc361dcf38a06e93e",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国产品质量法(2018修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%BA%A7%E5%93%81%E8%B4%A8%E9%87%8F%E6%B3%95%282018-12-29%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "产品质量检验、生产者销售者质量义务与缺陷产品损害赔偿",
+      "pdf_page_limit": null,
+      "size_bytes": 24483,
+      "sha256": "dd17e127df9a14d9d819b05afdac7194d91ed438d0ec172be61dbf6c0b769121",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国价格法(1997).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%BB%B7%E6%A0%BC%E6%B3%95%281997-12-29%29.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "明码标价、禁止价格欺诈与不正当价格行为监管",
+      "pdf_page_limit": null,
+      "size_bytes": 14084,
+      "sha256": "d07154e242950c4a46854d3972555a5e5bdebf9d3ce44b0017397a2cb12b944e",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国广告法(2021修正).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E8%A1%8C%E6%94%BF%E6%B3%95/%E5%B9%BF%E5%91%8A%E6%B3%95%282021-04-29%29.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "广告合规准则、禁用绝对化用语、互联网弹窗广告与虚假广告罚则",
+      "pdf_page_limit": null,
+      "size_bytes": 32628,
+      "sha256": "6e58d52e77249e2d0075180fb9b63fc5cb6b3ea1dfcb1ba379ed89a9f55ff465",
+      "status": "fetched (1.0s)"
+    },
+    {
+      "filename": "中华人民共和国保守国家秘密法(2024修订).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E8%A1%8C%E6%94%BF%E6%B3%95/%E4%BF%9D%E5%AE%88%E5%9B%BD%E5%AE%B6%E7%A7%98%E5%AF%86%E6%B3%95%282024-02-27%29.md",
+      "department": "security",
+      "permission_tags": [
+        "security",
+        "legal"
+      ],
+      "description": "2024 新保密法：密级划分、网络信息保密管理与涉密人员脱密期",
+      "pdf_page_limit": null,
+      "size_bytes": 23528,
+      "sha256": "bbad72a8fb91dfcabbf17d48f182cff0886d9aa315399f26b2541fa43c3112f3",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "中华人民共和国证券法(2019修订).md",
+      "url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%95%86%E6%B3%95/%E8%AF%81%E5%88%B8%E6%B3%95%282019-12-28%29.md",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "finance"
+      ],
+      "description": "上市公司信息披露、内幕交易禁止、投资者保护与欺诈发行重罚",
+      "pdf_page_limit": null,
+      "size_bytes": 101266,
+      "sha256": "4f323d76a1f0100496d7c9d1c96e445b9885f0fa0d72f60b32956e31d347838e",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业资金使用与费用原则-SpendingCompanyMoney.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/finance/spending-company-money.md",
+      "department": "finance",
+      "permission_tags": [],
+      "description": "真实企业资金使用核心原则、预算责任与员工支出合规准则",
+      "pdf_page_limit": null,
+      "size_bytes": 3777,
+      "sha256": "d08dca36457b978e0206e65a390fe827c2fd14bbdcfd1913c6e662d1b6c85846",
+      "status": "cached"
+    },
+    {
+      "filename": "企业访问控制与权限管理制度-AccessManagement.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/security-and-technology-policies/access-management-policy.md",
+      "department": "security",
+      "permission_tags": [
+        "security",
+        "legal"
+      ],
+      "description": "真实企业最小权限原则、账号审批、定期权限复核与离职撤权策略",
+      "pdf_page_limit": null,
+      "size_bytes": 1829,
+      "sha256": "982cb3533f828a3988a01c3f78789b1c9c96f01ab051d889e950bd0c3d1a60d1",
+      "status": "cached"
+    },
+    {
+      "filename": "企业差旅与费用报销制度-Expenses.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/finance/expenses.md",
+      "department": "finance",
+      "permission_tags": [],
+      "description": "真实企业费用报销范围、票据要求、审批时限与办公设备津贴政策",
+      "pdf_page_limit": null,
+      "size_bytes": 65146,
+      "sha256": "e149cf3d48b997c12a9b6d039b92c6b7274b0e45c3386412eaa8eca17529452a",
+      "status": "cached"
+    },
+    {
+      "filename": "企业采购与供应商审批流程-Procurement.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/finance/procurement/_index.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "真实企业采购申请、安全/法务评审、PO 签发与供应商准入流程",
+      "pdf_page_limit": null,
+      "size_bytes": 38531,
+      "sha256": "5d3c427c074f2a1c4c68466800a9de03849a8caaee617a35d8b0f2d8a7a47a50",
+      "status": "cached"
+    },
+    {
+      "filename": "企业数据分级分类标准-DataClassification.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/data-classification-standard.md",
+      "department": "security",
+      "permission_tags": [
+        "security",
+        "legal"
+      ],
+      "description": "真实企业数据密级标准（RED/ORANGE/YELLOW/GREEN）与访问/存储控制要求",
+      "pdf_page_limit": null,
+      "size_bytes": 12436,
+      "sha256": "2745d85c84572c545091bdfa72457e889fbf1d05ced3d71e32e16a0bfdf20fbd",
+      "status": "cached"
+    },
+    {
+      "filename": "企业安全应急响应手册-IncidentResponse.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/security-operations/sirt/sec-incident-response.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "真实企业安全事件分级（S1-S4）、SIRT 响应 SLA 与升级通报流程",
+      "pdf_page_limit": null,
+      "size_bytes": 18191,
+      "sha256": "f66c7f34e11f978b60519558403def7e9c6c955d9271dfcd7d7cda5d27e1b7bd",
+      "status": "cached"
+    },
+    {
+      "filename": "企业记录留存与销毁标准-RecordsRetention.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/records-retention-deletion.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal",
+        "security"
+      ],
+      "description": "真实企业各类财务/HR/法务/系统日志记录的保存年限与合规销毁规则",
+      "pdf_page_limit": null,
+      "size_bytes": 7505,
+      "sha256": "c09e9f8096877d4f694ac4d9fba74bdaf4fe4873df7eb38c92982a40e9bf31c7",
+      "status": "cached"
+    },
+    {
+      "filename": "企业试用期与雇佣合同政策-Probation.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/contracts-probation-periods.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr"
+      ],
+      "description": "真实跨国企业不同国家/地区员工试用期时长、评估与续签规则",
+      "pdf_page_limit": null,
+      "size_bytes": 37172,
+      "sha256": "12d429ad0b3cd284e68de7286c43ab9028dd7577cc52e8fe9b035a64ba380790",
+      "status": "cached"
+    },
+    {
+      "filename": "企业休假与缺勤管理制度-LeaveTypes.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/time-off-and-absence/leave-types.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "真实企业年假、病假、育儿假、丧假及各类带薪/无薪假审批规则",
+      "pdf_page_limit": null,
+      "size_bytes": 18767,
+      "sha256": "79d4dc410fb27c6da95bb844f740d0c38ce473036516d61b5dde3e0a04ba2330",
+      "status": "cached"
+    },
+    {
+      "filename": "企业密码安全标准-PasswordStandard.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/password-standard.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "企业密码复杂度、MFA 多因素认证、密码管理器与轮换规范",
+      "pdf_page_limit": null,
+      "size_bytes": 9636,
+      "sha256": "95598cc0f298c996be76b5d999351a4ba7de6e62dbbbe0073367b280c7ddfcb8",
+      "status": "fetched (0.8s)"
+    },
+    {
+      "filename": "企业密码学与加密标准-CryptographicStandard.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/cryptographic-standard.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "传输加密 TLS、静态加密算法、密钥长度与 KMS 密钥托管标准",
+      "pdf_page_limit": null,
+      "size_bytes": 22585,
+      "sha256": "88f586985934dce6f954e8fa584370af9615577e95bb1df46cea2e6677cb9b73",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "企业令牌与凭证管理标准-TokenManagement.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/token-management-standard.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "API Token 生命周期、最小作用域、过期策略与泄露吊销标准",
+      "pdf_page_limit": null,
+      "size_bytes": 13812,
+      "sha256": "6fa18a72023c63f0eacf0dfa7db94766aca58b38c78b31d726e8e16fcdfce7ec",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业安全日志采集标准-SecurityLogging.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/security-logging-standard.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "核心系统安全日志必备字段、脱敏规则与集中审计存储规范",
+      "pdf_page_limit": null,
+      "size_bytes": 7290,
+      "sha256": "1ea1c8726de928e55512d9bd6f152e1a54a8a7ca942210d22c23d338b7bfebc8",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业物理资产安全标准-PhysicalSecurity.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/physical-security-standard-for-company-assets.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "公司笔记本与移动设备磁盘加密、丢失上报与报废清零标准",
+      "pdf_page_limit": null,
+      "size_bytes": 4777,
+      "sha256": "8a0df29e220c508181cd6e5da9b26995c5814cfe648d4aef7e93f1d1b33b4a70",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业安全研发周期标准-SDLCStandard.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/policies_and_standards/software-development-lifecycle-standard.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "安全代码评审、依赖漏洞扫描、威胁建模与上线安全卡点标准",
+      "pdf_page_limit": null,
+      "size_bytes": 4039,
+      "sha256": "c6c1a74d0a456ab48cd35735ff567e2ef9ced46eeeb14abb4dccf5659c2c2a39",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业审计日志管理政策-AuditLoggingPolicy.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/security-and-technology-policies/audit-logging-policy.md",
+      "department": "security",
+      "permission_tags": [
+        "security",
+        "legal"
+      ],
+      "description": "审计日志防篡改、时钟同步与合规审阅政策",
+      "pdf_page_limit": null,
+      "size_bytes": 2259,
+      "sha256": "ce818aa5965ef0630816220cef6b530dd77bc310d70fabd2e373b94c97c96b07",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业生产变更管理政策-ChangeManagement.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/security-and-technology-policies/change-management-policy.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "生产变更分级审批、回滚预案与紧急变更事后复核规范",
+      "pdf_page_limit": null,
+      "size_bytes": 3490,
+      "sha256": "e4eb7fdd5d8f94063c983ad77b1bb2665979006226b3e6ca1b9125c7c7133702",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业渗透测试管理政策-PenetrationTesting.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/security-and-technology-policies/penetration-testing-policy.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "年度第三方渗透测试范围、高危漏洞修复 SLA 与复测闭环",
+      "pdf_page_limit": null,
+      "size_bytes": 2208,
+      "sha256": "8fb8ba0c0cfc75dcacff349faa484932aa9c208d29f1b807d0ab696ea4bd5989",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业研发安全治理政策-SDLCPolicy.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/security-and-technology-policies/software-development-lifecycle-policy.md",
+      "department": "security",
+      "permission_tags": [
+        "security"
+      ],
+      "description": "软件研发全生命周期安全职责划分与环境隔离要求",
+      "pdf_page_limit": null,
+      "size_bytes": 2162,
+      "sha256": "b7167c332d2b786b34d954ecd76a99ef1ca7518875b0a60fdfc285c909f378f9",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业受控文档审批与例外流程-ControlledDocument.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/security/controlled-document-procedure.md",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "security"
+      ],
+      "description": "企业制度文档版本控管、年度评审、审批签发与例外申请流程",
+      "pdf_page_limit": null,
+      "size_bytes": 9970,
+      "sha256": "f704276e710b2087150f1b349aa3af8cdc92eb240f26022e02c4af3cf9f1f2e8",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业反骚扰与职场行为政策-AntiHarassment.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/anti-harassment.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "职场反骚扰红线、匿名举报渠道、调查程序与反报复保护",
+      "pdf_page_limit": null,
+      "size_bytes": 39179,
+      "sha256": "77c1e2112be231f5c7fdc018c1f31cad2fcc9276f09962572a4f02d2504abf51",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "企业员工IT资源合规使用政策-PeopleAUP.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/acceptable-use-policy.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "公司设备、邮箱、账号与生成式 AI 工具的员工合规使用准则",
+      "pdf_page_limit": null,
+      "size_bytes": 21724,
+      "sha256": "31811c955c6a36c1e4cd1af4328bf3c1e40a5687082c3bea9521151c24bd0ba3",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "企业直接责任人制度-DRI.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/directly-responsible-individuals.md",
+      "department": "governance",
+      "permission_tags": [],
+      "description": "企业决策直接责任人（DRI）权责边界、协作与升级机制",
+      "pdf_page_limit": null,
+      "size_bytes": 7330,
+      "sha256": "77909eacf4c4afbfb67a7246863853d14e81e5113f0dc78c770a39a1856eff05",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "企业各类假期细则-TimeOffTypes.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/time-off-and-absence/time-off-types.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "年假、公众假期、志愿假、考试假与休假交接报备细则",
+      "pdf_page_limit": null,
+      "size_bytes": 30957,
+      "sha256": "3db32b26ee9a141b4c07005516d7f717fe80e56351d3c45eb0ac795e5d94f0a3",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "企业休假文化与排班指引-TimeAwayPhilosophy.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/time-off-and-absence/time-away-philosophy.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "休假前工作交接清单、代理责任人与休假覆盖规范",
+      "pdf_page_limit": null,
+      "size_bytes": 17468,
+      "sha256": "2bda936a42706979339909b04125e1382564df4aa6f91d28a6a6fedf634c6466",
+      "status": "fetched (0.6s)"
+    },
+    {
+      "filename": "企业商旅预订与出差政策-Travel.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/finance/travel/_index.md",
+      "department": "finance",
+      "permission_tags": [],
+      "description": "机票舱位、酒店预订平台、国际差旅保险与签证费用政策",
+      "pdf_page_limit": null,
+      "size_bytes": 9287,
+      "sha256": "a8f08c5089d8bb5215a3b94fbf05804a634e23bffaac12d354addbcb0ecfa5cd",
+      "status": "fetched (1.8s)"
+    },
+    {
+      "filename": "企业应付账款与发票结算流程-AccountsPayable.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/finance/accounts-payable/_index.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "供应商发票提交、三单匹配（PO/收货/发票）与付款周期规范",
+      "pdf_page_limit": null,
+      "size_bytes": 10112,
+      "sha256": "a8fb56cdffbf8e55e5836e062c94f61ddd6a747b906b1e21aff08ab323368a5f",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业平台合规使用条款-LegalAUP.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/legal/acceptable-use-policy.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal"
+      ],
+      "description": "法务可接受使用条款：禁止滥用、违规内容处置与合规声明",
+      "pdf_page_limit": null,
+      "size_bytes": 5957,
+      "sha256": "7fc904dad26ac5e6b578a157bb1f5e3fb1540a42cd6226e82e1a2697b3dd7185",
+      "status": "fetched (0.5s)"
+    },
+    {
+      "filename": "企业AI功能合规使用条款-AITermsV4.md",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/legal/ai-functionality-terms-v4.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal",
+        "security"
+      ],
+      "description": "企业 AI 功能数据使用边界、输入输出归属、训练排除与合规条款 v4",
+      "pdf_page_limit": null,
+      "size_bytes": 8145,
+      "sha256": "f47894cab2b70d6ffbf3915ff839c2baa2929b5304a070e0adf4b94e3a3d78d3",
+      "status": "fetched (0.7s)"
+    },
+    {
+      "filename": "腾讯控股-2024年度报告核心财务与经营摘要.pdf",
+      "url": "https://static.www.tencent.com/uploads/2025/04/08/0706a9085e70140122364ded872455ca.pdf",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "腾讯控股（00700）2024 年度报告官方中文 PDF（保留完整原件，同时切出前 35 页核心财务概要与管理层讨论分析用于跨年度对比评测）",
+      "pdf_page_limit": 35,
+      "size_bytes": 2722676,
+      "sha256": "4594365ba02afc5fa370bc7ef57da6cc9f0adec6b584b7c430db485d87ef0f69",
+      "status": "cached"
+    },
+    {
+      "filename": "腾讯控股-2025年度报告核心财务与经营摘要.pdf",
+      "url": "https://static.www.tencent.com/uploads/2026/04/09/5c38a9ec3c5695da42c1534d63e4be0b.pdf",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "腾讯控股（00700）2025 年度报告官方中文 PDF（保留完整原件，同时切出前 35 页核心财务摘要与管理层讨论分析用于评测入库）",
+      "pdf_page_limit": 35,
+      "size_bytes": 2242781,
+      "sha256": "2ba24d7964b4fcd209f9b3598cc7d39cfc0ae0c94fc9cb340990b16ff9ac1ce5",
+      "status": "cached"
+    },
+    {
+      "filename": "腾讯控股-2026中期报告核心财务摘要.pdf",
+      "url": "https://www.tencent.com/wp-content/uploads/2026/08/C700_IR.pdf",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "腾讯控股（00700）2026 中期报告官方中文 PDF（保留完整原件，同时切出前 30 页核心业绩与中期财务报表用于评测入库）",
+      "pdf_page_limit": 30,
+      "size_bytes": 3064358,
+      "sha256": "cb382903348e3c543b3faf4ac4b3404be8f005e1a9d5146e0cd3025c1f924a65",
+      "status": "cached"
+    },
+    {
+      "filename": "企业合规执行指引与公司法注册资本规定.docx",
+      "url": "generated-from-crawled-regulation",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "finance"
+      ],
+      "description": "企业标准 Word DOCX 文档（含多级标题、跨部门合规表格及 2024 国务院注册资本登记规定原文）",
+      "size_bytes": 38913,
+      "sha256": "a26462321a65d520cfe588e7b36bdce523dd0d75cd3f18d151ab8af834c98c16",
+      "status": "generated-docx"
+    }
+  ]
+}

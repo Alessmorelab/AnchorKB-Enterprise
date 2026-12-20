@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>天枢订单中心与凌霄清结算接口契约及日终对账规范</title></head>
+<body>
+<h1>天枢订单中心与凌霄清结算系统接口契约及日终对账规范</h1>
+<p>文档编号：XT-RD-SPEC-2026-027 | 维护团队：青松团队（负责人：林致远）与磐石团队（负责人：陈思琪）| 生效日期：2026-02-01</p>
+
+<h2>一、系统依赖与核心职责边界</h2>
+<p>天枢订单中心负责政企云订阅与按量计费订单的创建、状态机流转与幂等锁控制；凌霄清结算引擎依赖天枢订单中心推送的已确认计费流水进行日终清分、开票汇总与财务总账对接。天枢订单中心在下单前强依赖玄武风控平台执行信用额度与反欺诈校验。</p>
+
+<h2>二、核心同步与异步接口契约</h2>
+<table border="1">
+  <thead>
+    <tr><th>接口路径</th><th>调用方向</th><th>超时阈值</th><th>幂等键</th><th>重试策略</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>POST /internal/v2/risk/precheck</td><td>天枢订单中心 → 玄武风控平台</td><td>300 ms</td><td>order_no + tenant_id</td><td>超时降级为人工白名单规则，不自动重试</td></tr>
+    <tr><td>POST /internal/v2/settlement/ledger</td><td>天枢订单中心 → 凌霄清结算引擎</td><td>1,200 ms</td><td>ledger_biz_id</td><td>指数退避最多 5 次，失败进入死信队列 DLQ</td></tr>
+    <tr><td>GET /internal/v2/reconcile/batch/{date}</td><td>凌霄清结算引擎 → 天枢订单中心</td><td>10,000 ms</td><td>batch_date (YYYYMMDD)</td><td>每日 02:30 自动触发 T-1 日对账拉取</td></tr>
+  </tbody>
+</table>
+
+<h2>三、日终对账差错分级与处置时效</h2>
+<ul>
+  <li><strong>对账时间窗口</strong>：每日凌晨 02:30 准时启动 T-1 日全量流水三方对账（天枢订单库 vs 凌霄清结算库 vs 银行回单），要求 04:00 前完成对账报告归档。</li>
+  <li><strong>A 类差错（金额不一致或单边账超过 10,000 元）</strong>：自动触发 P1 级告警通知陈思琪与林致远，并在 2 小时内冻结异常租户自动出账，T+1 日 12:00 前完成平账复核。</li>
+  <li><strong>B 类差错（跨日零点时间差导致的挂账）</strong>：自动转入待核销缓冲区，若 T+2 日对账仍未自然平账则升级为财务共享中心人工调账单。</li>
+  <li><strong>错误码规范</strong>：<code>ERR_SETTLE_4091</code> 表示账期已关账禁止补录；<code>ERR_ORDER_5032</code> 表示玄武风控超时熔断触发；<code>ERR_RECON_5008</code> 表示对账批次哈希校验失败。</li>
+</ul>
+</body>
+</html>

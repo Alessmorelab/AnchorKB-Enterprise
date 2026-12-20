@@ -1,0 +1,220 @@
+"""会话与消息访问层。
+
+约定同其它 repo：不负责 commit，事务边界由 service 控制。
+list_page / get / delete 都支持按 user_id 过滤。
+"""
+
+from collections.abc import Sequence
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.scope import base_id
+from app.db.models import Conversation, Message, MessageRole, Document, DocumentChunk
+from app.db.repositories.chunk_repo import _permission_where, _published
+
+DEFAULT_CONVERSATION_TITLE = "新对话"
+
+
+class ConversationRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def create(
+        self,
+        title: str = DEFAULT_CONVERSATION_TITLE,
+        *,
+        user_id: UUID | None = None,
+    ) -> Conversation:
+        conversation = Conversation(title=title, user_id=user_id)
+        self.session.add(conversation)
+        await self.session.flush()
+        return conversation
+
+    async def get(
+        self,
+        conversation_id: UUID,
+        *,
+        user_id: UUID | None = None,
+    ) -> Conversation | None:
+        """按 id 查会话；user_id 非 None 时强制要求归属（admin 路径不传 user_id 即可不限）。"""
+        if user_id is None:
+            return await self.session.get(Conversation, conversation_id)
+        stmt = select(Conversation).where(
+            Conversation.library_id == base_id.get(),
+            Conversation.id == conversation_id,
+            Conversation.user_id == user_id,
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
+    async def _current_history(self, rows, tags):
+        # 只改变本次读取的视图，不改动数据库快照。任一跳失效时隐藏整条回答。
+        ids = {c.chunk_id for m in rows for c in m.citations if c.chunk_id}
+        stmt = (
+            select(DocumentChunk.id, DocumentChunk.page_no, Document.name)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(DocumentChunk.id.in_(ids), Document.status == "ready", _published())
+        )
+        perm = _permission_where(tags)
+        if perm is not None:
+            stmt = stmt.where(perm)
+        current = (
+            {cid: (page, name) for cid, page, name in await self.session.execute(stmt)}
+            if ids
+            else {}
+        )
+        for i, message in enumerate(rows):
+            if any(c.chunk_id not in current for c in message.citations):
+                rows[i] = Message(
+                    id=message.id,
+                    conversation_id=message.conversation_id,
+                    role=message.role,
+                    created_at=message.created_at,
+                    content="原文已变更或不可访问，请重新提问。",
+                    citations=[],
+                    extra_metadata={},
+                )
+            else:
+                for c in message.citations:
+                    if (c.page_no, c.document_name) != current[c.chunk_id]:
+                        self.session.expunge(c)
+                        c.page_no, c.document_name = current[c.chunk_id]
+        return rows
+
+    async def list_messages(
+        self, conversation_id: UUID, tags: list[str]
+    ) -> list[Message]:
+        """按时间正序返回所有消息（含引用）。前端展示历史用。"""
+        stmt = (
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at.asc(), Message.id.asc())
+            .options(selectinload(Message.citations))
+        )
+        return await self._current_history(
+            list((await self.session.execute(stmt)).scalars().all()), tags
+        )
+
+    async def recent_messages(
+        self, conversation_id: UUID, limit: int, tags: list[str]
+    ) -> list[Message]:
+        """取最近 N 条消息，按时间正序返回。
+
+        N 是消息条数；2N 大致对应 N 轮 user-assistant 对话。
+        """
+        if limit <= 0:
+            return []
+        # 先按倒序取 N 条，再在 Python 侧反转为正序
+        stmt = (
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .options(selectinload(Message.citations))
+            .limit(limit)
+        )
+        rows = list((await self.session.execute(stmt)).scalars().all())
+        return await self._current_history(list(reversed(rows)), tags)
+
+    async def count_messages(self, conversation_id: UUID) -> int:
+        stmt = select(func.count(Message.id)).where(
+            Message.conversation_id == conversation_id
+        )
+        return int((await self.session.execute(stmt)).scalar_one())
+
+    async def list_page(
+        self,
+        page: int,
+        page_size: int,
+        *,
+        user_id: UUID | None = None,
+    ) -> tuple[list[tuple[Conversation, int]], int]:
+        """按 updated_at 倒序分页，返回 (会话, 消息数) 列表 + 总数。
+
+        user_id 非 None 时只返回该用户的会话；admin 视角不传即可拿到所有。
+        消息数用一次 LEFT JOIN + GROUP BY 拿，避免 N+1 查询。
+        """
+        page = max(page, 1)
+        page_size = max(min(page_size, 100), 1)
+        offset = (page - 1) * page_size
+
+        msg_count = func.count(Message.id).label("message_count")
+        stmt = (
+            select(Conversation, msg_count)
+            .outerjoin(Message, Message.conversation_id == Conversation.id)
+            .group_by(Conversation.id)
+            .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+            .limit(page_size)
+            .offset(offset)
+        )
+        stmt = stmt.where(Conversation.library_id == base_id.get())
+        count_stmt = select(func.count(Conversation.id)).where(
+            Conversation.library_id == base_id.get()
+        )
+        if user_id is not None:
+            stmt = stmt.where(Conversation.user_id == user_id)
+            count_stmt = count_stmt.where(Conversation.user_id == user_id)
+
+        rows = (await self.session.execute(stmt)).all()
+        items = [(row[0], int(row[1])) for row in rows]
+        total = int((await self.session.execute(count_stmt)).scalar_one())
+        return items, total
+
+    async def delete(
+        self,
+        conversation_id: UUID,
+        *,
+        user_id: UUID | None = None,
+    ) -> bool:
+        """硬删会话；messages / answer_citations 由 ON DELETE CASCADE 自动清理。
+
+        返回是否真正删了一行，不存在时返回 False，便于路由 404 兜底。
+        """
+        # 先 get 一次再 delete：rowcount 在 asyncpg 下没有类型签名，先确认存在再删更直观
+        conversation = await self.get(conversation_id, user_id=user_id)
+        if conversation is None:
+            return False
+        await self.session.delete(conversation)
+        await self.session.flush()
+        return True
+
+    async def update_title_if_default(self, conversation_id: UUID, title: str) -> None:
+        """首次提问后把"新对话"自动改成问题前 N 字。
+
+        只在当前 title 仍是默认值时改，避免覆盖用户手动改过的标题。
+        """
+        new_title = title.strip()
+        if not new_title:
+            return
+        conversation = await self.session.get(Conversation, conversation_id)
+        if conversation is None or conversation.title != DEFAULT_CONVERSATION_TITLE:
+            return
+        conversation.title = new_title[:30]
+        await self.session.flush()
+
+    async def add_messages(self, messages: Sequence[Message]) -> None:
+        if not messages:
+            return
+        self.session.add_all(messages)
+        await self.session.flush()
+
+    @staticmethod
+    def make_user_message(conversation_id: UUID, content: str) -> Message:
+        return Message(
+            conversation_id=conversation_id, role=MessageRole.USER, content=content
+        )
+
+    @staticmethod
+    def make_assistant_message(
+        conversation_id: UUID,
+        content: str,
+        *,
+        extra_metadata: dict | None = None,
+    ) -> Message:
+        return Message(
+            conversation_id=conversation_id,
+            role=MessageRole.ASSISTANT,
+            content=content,
+            extra_metadata=extra_metadata or {},
+        )

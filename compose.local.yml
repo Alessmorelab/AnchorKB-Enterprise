@@ -1,0 +1,28 @@
+name: rag-kb-local
+services:
+  postgres:
+    image: rag-kb-postgres:pg16
+    build: {context: ., dockerfile: postgres.Dockerfile}
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:?run scripts/local.sh}
+      POSTGRES_DB: rag_local
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["pg_zh:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rag", "-d", "rag_local"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+  redis:
+    image: redis/redis-stack-server:7.4.0-v0
+    ports: ["127.0.0.1:56379:6379"]
+    volumes: ["queue_stack:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+volumes:
+  pg_zh:
+  queue_stack:

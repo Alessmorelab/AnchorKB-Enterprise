@@ -1,0 +1,411 @@
+{
+  "synthetic": true,
+  "notice": "模拟企业与虚构经营数据，仅用于软件测试。",
+  "company": "星图数科股份有限公司（688688.SH）",
+  "total_files": 40,
+  "total_bytes": 519521,
+  "departments": [
+    "finance",
+    "governance",
+    "hr",
+    "legal",
+    "rd",
+    "sales",
+    "security"
+  ],
+  "files": [
+    {
+      "filename": "01-公司治理与三会运作规范(2026修订版).md",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "finance"
+      ],
+      "description": "星图数科（688688.SH）股东会、董事会、审计委员会及高管层权责规范",
+      "size_bytes": 2127,
+      "sha256": "2562af1686f572dc213fb3ce5f5a485013aba0659f62a149c48365ce1147fa56"
+    },
+    {
+      "filename": "02-上市公司信息披露与内幕信息知情人登记管理制度.md",
+      "department": "governance",
+      "permission_tags": [
+        "legal",
+        "finance"
+      ],
+      "description": "科创板定期报告窗口期、重大事项披露阈值与内幕交易红线",
+      "size_bytes": 1845,
+      "sha256": "4ab460dd2fbc3688635f94bb5ac3873ad0c9dd5fcfb9edbc554973b336d4393d"
+    },
+    {
+      "filename": "03-重大合同与关联交易审批授权矩阵(2026版).md",
+      "department": "legal",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "星图数科合同签章、金额分级审批权限矩阵与关联交易回避制度",
+      "size_bytes": 1850,
+      "sha256": "c08bb0147e3a0089e6d9cd6665e01205357461e947e25e05ed397d74ee4ef1fe"
+    },
+    {
+      "filename": "04-商业秘密保护与核心人员竞业限制管理办法.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal",
+        "hr"
+      ],
+      "description": "商业秘密界定、核心研发离职竞业限制期限与补偿金标准",
+      "size_bytes": 1556,
+      "sha256": "d3b9cf1abb835e5bcef9fcf663fc77f561e4d88786fb96e1025bd5a5267ee8d0"
+    },
+    {
+      "filename": "05-知识产权申请与核心专利奖励管理办法.md",
+      "department": "legal",
+      "permission_tags": [],
+      "description": "职务发明专利申请流程、受理与授权奖金激励标准",
+      "size_bytes": 1332,
+      "sha256": "0a890fc04398b1fc989578b859a2d9dce664542d00b78b793c98da37363963b4"
+    },
+    {
+      "filename": "06-企业数据分类分级(C1-C4)与跨境传输合规指引.md",
+      "department": "security",
+      "permission_tags": [
+        "security",
+        "legal"
+      ],
+      "description": "C1公开至C4绝密四级数据定义、脱敏存储与出境评估红线",
+      "size_bytes": 1944,
+      "sha256": "9540b5f4c5c9de2b0d02e36e6f92be45e3a2109228814e192eab1ad2dc8c2a74"
+    },
+    {
+      "filename": "07-供应商招投标与阳光采购红线管理制度.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "公开招标金额门槛、三家比价、评标回避与阳光采购红线",
+      "size_bytes": 1450,
+      "sha256": "35a6934829b4f907e2db6149f3e65d6a76d6441e84af233ea231ccbc71dccb78"
+    },
+    {
+      "filename": "08-反舞弊调查与匿名合规举报受理规程.md",
+      "department": "governance",
+      "permission_tags": [],
+      "description": "反舞弊举报渠道、48小时受理SLA与举报人保护奖励机制",
+      "size_bytes": 1309,
+      "sha256": "529a89ba77854bfc1b9ede0a0f37f2eb6838768284e64bc1efff54344024a26a"
+    },
+    {
+      "filename": "09-星图数科2025年度财务决算与经营分析报告.pdf",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "星图数科（688688.SH）2025年度合并利润表、分业务线收入与研发投入多页财务报告PDF",
+      "size_bytes": 110783,
+      "sha256": "02b80703df648a6d99fd8945e7a468330b64225ccf435fc91d8041a496d52249"
+    },
+    {
+      "filename": "10-星图数科2026年半年度财务快报与经营业绩指引.pdf",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "星图数科2026年上半年与Q2财务快报、AI算力资本开支与全年业绩指引PDF",
+      "size_bytes": 78080,
+      "sha256": "f924899f75181013494054392675e6f8d937ac7bf9917197c1d0cb4e73119d52"
+    },
+    {
+      "filename": "11-差旅与业务招待费报销管理规定(2026版).md",
+      "department": "finance",
+      "permission_tags": [],
+      "description": "一二三线城市×职级住宿标准、每日餐补、交通舱位与业务招待费红线",
+      "size_bytes": 2161,
+      "sha256": "0feb275bdbea75184305c32535209b57c9f1988372c79d2aef3a3802a464cdee"
+    },
+    {
+      "filename": "12-全面预算编制与超预算追加审批制度.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "年度全面预算编制周期、滚动预测与预算外追加审批阈值",
+      "size_bytes": 1259,
+      "sha256": "4dbc3e2c0de09b5d8b2b75f5548e4e2c83f5fcc99f1343ba3af5b7ad11ffc81c"
+    },
+    {
+      "filename": "13-应收账款催收、信用评级与坏账计提会计政策.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance"
+      ],
+      "description": "政企客户账期分级、预期信用损失(ECL)账龄坏账计提比例",
+      "size_bytes": 1391,
+      "sha256": "2939f60ebd3c337d5bf4ed8cdea80acc39775c124e9771dd0a8b59f84417c681"
+    },
+    {
+      "filename": "14-固定资产与GPU算力集群采购折旧管理办法.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "rd"
+      ],
+      "description": "固定资产入账门槛、GPU服务器折旧年限与资产盘点规范",
+      "size_bytes": 1405,
+      "sha256": "a45c01463a5469e693751a74b4e91c624f8a2833f471b1bf173eb30e7e6e8db5"
+    },
+    {
+      "filename": "15-费用报销与资金付款SOP(财务共享中心操作手册).docx",
+      "department": "finance",
+      "permission_tags": [],
+      "description": "财务共享中心报销审批SLA表、数电发票红线与银企直连双人复核规则（DOCX）",
+      "size_bytes": 38322,
+      "sha256": "4ac9b99a1aa0f802070b193b5eced4ff6946a2161b0529f1d5f7dd5dda577062"
+    },
+    {
+      "filename": "16-对外投资、并购尽调与投后管理财务合规清单.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "legal"
+      ],
+      "description": "战略投资立项、财务法务技术尽调必查项与投后对赌监控",
+      "size_bytes": 1418,
+      "sha256": "674f7ede0341d5580d49768b82015d2312f5ec38c95a7cd9b83f3240fe559581"
+    },
+    {
+      "filename": "17-星图数科员工手册与考勤休假管理制度(2026版).md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "弹性工时、年假/病假/育儿假/陪产假天数与法定加班工资核算",
+      "size_bytes": 2021,
+      "sha256": "2dbb4207caeecd92036ac6971648ed532d764faa01b66168da3406eb25b6c88d"
+    },
+    {
+      "filename": "18-专业与管理双通道职级体系(P5-P10与M1-M5)晋升标准.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "专业P序列与管理M序列职级对应关系、晋升周期与答辩要求",
+      "size_bytes": 1517,
+      "sha256": "2f07ca21a506940e630b0badae0566fea2c9a7cb8460ac9e04fc34e5360a64e8"
+    },
+    {
+      "filename": "19-OKR绩效考核与年终奖分配管理办法.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr"
+      ],
+      "description": "半年度绩效评级强制分布、年终奖基数区间与股权激励挂钩规则",
+      "size_bytes": 1405,
+      "sha256": "e19b6b63a54f70c44127a2827519d9ea9fcf2ea2fd9017d1d8dd4215ef4b8b76"
+    },
+    {
+      "filename": "20-核心骨干限制性股票(RSU)股权激励归属与行权管理办法.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr",
+        "finance"
+      ],
+      "description": "科创板第二类限制性股票4年归属节奏、公司业绩解锁条件与离职处理",
+      "size_bytes": 1546,
+      "sha256": "149e64592621503aa045fc828da99c436d4de9103538a717c5737b5af2fc7d89"
+    },
+    {
+      "filename": "21-新员工入职、试用期考核与转正答辩流程规范.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "背景调查、3个月/6个月试用期约定、导师制与转正答辩节点",
+      "size_bytes": 1329,
+      "sha256": "a003467f1566166d580a694f375d810b73427610fbf517953d196dece5ac0e73"
+    },
+    {
+      "filename": "22-员工离职交接、账号即时撤权与竞业补偿发放SOP.md",
+      "department": "hr",
+      "permission_tags": [
+        "hr",
+        "security"
+      ],
+      "description": "离职审批提前30日、最后工作日18:00即时撤权与15日档案社保转移",
+      "size_bytes": 1484,
+      "sha256": "abaed7a328de1d98dccf5b75724bc87a4f8f618cc823bbe3aa045f4af9cc22cb"
+    },
+    {
+      "filename": "23-员工弹性福利、补充医疗保险与年度体检手册.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "年度体检、补充商业医疗、健身学习津贴与节日福利标准",
+      "size_bytes": 1450,
+      "sha256": "32dcac0bda94f481320fb114081c0dd491827a0623110b493d154ef4646c40a4"
+    },
+    {
+      "filename": "24-办公场所安全、会议室预约与行政资产领用规范.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "会议室单次预约上限2小时、访客登记与工位锁屏安全要求",
+      "size_bytes": 1059,
+      "sha256": "31e910ceacbbeeb0f958a3a7fb8a6115ea790b0b983829e3f65ec53cbaf547d8"
+    },
+    {
+      "filename": "25-星图数科核心系统微服务架构总览与依赖拓扑(2026版).md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "六大核心线上系统、维护团队、负责人与上下游依赖拓扑（GraphRAG 核心主干）",
+      "size_bytes": 2272,
+      "sha256": "11fb3707aaedaa8bceb385a0e1b9f5303370ae1a991e94767e5eb30e723b8417"
+    },
+    {
+      "filename": "26-星穹API网关运维参数与错误码排查Runbook.pdf",
+      "department": "rd",
+      "permission_tags": [
+        "rd",
+        "security"
+      ],
+      "description": "星穹API网关核心限流/熔断/超时生产参数表与高频错误码排查手册PDF",
+      "size_bytes": 130348,
+      "sha256": "17407545f1d9dd4b0f36b37d98361177cf0da0ffff64df2dd193749f169da952"
+    },
+    {
+      "filename": "27-天枢订单中心与凌霄清结算接口契约及日终对账规范.html",
+      "department": "rd",
+      "permission_tags": [
+        "rd",
+        "finance"
+      ],
+      "description": "天枢订单中心与凌霄清结算接口超时/重试/对账差错分级规范（HTML）",
+      "size_bytes": 2673,
+      "sha256": "63903394e0dd406849ea5d8a8992f6190d9beff9fdf7c4256cc0f9a8b1d02630"
+    },
+    {
+      "filename": "28-PostgreSQL与pgvector生产数据库高可用与慢查询调优规范.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "PG16主从高可用、pgvector HNSW参数(m=16/ef_construction=64)、iterative_scan与慢SQL治理",
+      "size_bytes": 1880,
+      "sha256": "889b83e4d59990912bd6a2530a70cd0324b19de561fdd892bb7b49c212441f3c"
+    },
+    {
+      "filename": "29-生产环境变更发布分级(L1-L4)、灰度回滚与封网管理制度.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "L1-L4变更审批、金丝雀灰度5%->25%->100%、5分钟一键回滚与财报/大促封网期",
+      "size_bytes": 1683,
+      "sha256": "92b370350644ddcec30eec7e12253c6245b049c0ea02e0844209a4788c0205ff"
+    },
+    {
+      "filename": "30-P0与P1级线上故障应急响应SLA与值班升级手册.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "P0-P3故障定级标准、5分钟响应/15分钟定界/30分钟止损SLA与无指责复盘要求",
+      "size_bytes": 1642,
+      "sha256": "4aa3faa3e12aff066782268d8dc36fb2081747f10326c4536a82a5bfebb627fe"
+    },
+    {
+      "filename": "31-2026-03凌霄清结算网关限流雪崩P1事故复盘报告.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "2026-03-18 凌霄清结算超时引发星穹网关连接池耗尽 P1 事故完整复盘与整改措施",
+      "size_bytes": 1907,
+      "sha256": "137fb3ffa358019c3c8f1b9353cd5925c2380efb2e4bda9ae024269278806bcc"
+    },
+    {
+      "filename": "32-2026-06玄武风控模型推理超时P1事故复盘报告.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "2026-06-11 玄武风控 GPU 节点显存碎片导致下单预检超时 P1 事故复盘",
+      "size_bytes": 1392,
+      "sha256": "e189d11b2e456096d168db6d5d473d6f97e3416adef981e85c7125586c11f923"
+    },
+    {
+      "filename": "33-信息安全红线、零信任访问控制与密钥轮换制度.md",
+      "department": "security",
+      "permission_tags": [
+        "security",
+        "rd"
+      ],
+      "description": "零信任MFA、最小权限季度审计、90天密钥轮换与生产库脱敏访问",
+      "size_bytes": 1915,
+      "sha256": "83be1c7badec8e13170da0764ab3c79a006e5c7498bedc2e896db75ff7cb2d77"
+    },
+    {
+      "filename": "34-研发效能规范与上线安全扫描准出卡点.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "Code Review双人审批、单测覆盖率80%、SAST/SCA漏洞门禁与性能压测基线",
+      "size_bytes": 1290,
+      "sha256": "c458609d5e15446bc87da66752a066c6c5b69b2f29aea9e21b1a8aef8bb3f748"
+    },
+    {
+      "filename": "35-星图智算云与企业AI知识库产品定价与SLA承诺书.pdf",
+      "department": "sales",
+      "permission_tags": [],
+      "description": "企业AI知识库标准版/专业版/旗舰版刊例价对比表与SLA可用性赔偿阶梯PDF",
+      "size_bytes": 106223,
+      "sha256": "cda8f43bd6bf97dafba579ea471853e97c7072f0bda112ab077f2d90c377198c"
+    },
+    {
+      "filename": "36-政企大客户POC验证与私有化部署交付SOP.md",
+      "department": "sales",
+      "permission_tags": [
+        "sales",
+        "rd"
+      ],
+      "description": "POC 14天标准周期、私有化部署硬件基线（PG16+Redis Stack+GPU）与验收签字",
+      "size_bytes": 1480,
+      "sha256": "a38b233d7f81b69f6ce96de86a1558a768e475cde0576e5e212d5cf711bdd53f"
+    },
+    {
+      "filename": "37-政企招投标应标规范与商务折扣底线审批制度.md",
+      "department": "sales",
+      "permission_tags": [
+        "sales",
+        "finance"
+      ],
+      "description": "商务报价折扣红线（85折/75折/65折审批链）与标书双人复核纪律",
+      "size_bytes": 1205,
+      "sha256": "554a561fd92f5eea2473b962056b9be7ea1d1931b490dfb3a7efc05db0052149"
+    },
+    {
+      "filename": "38-客户工单分级响应(L1-L4)与7x24售后支持手册.md",
+      "department": "sales",
+      "permission_tags": [
+        "sales"
+      ],
+      "description": "客户支持L1-L4响应时效、专属TAM配置与季度业务回顾(QBR)",
+      "size_bytes": 1141,
+      "sha256": "dd754ad770a9cfbc85b02f04c81a4e23d01b577102d7eef5b351155c60fd44c4"
+    },
+    {
+      "filename": "39-星图数科客户数据隐私安全白皮书(对外标准版).md",
+      "department": "security",
+      "permission_tags": [],
+      "description": "零数据用于公共模型训练承诺、租户隔离、加密标准与ISO27001/等保三级认证",
+      "size_bytes": 1387,
+      "sha256": "186653f23682e217c3faee60222916ed6e2d09ea94c9e9a28fae7abbea44addf"
+    },
+    {
+      "filename": "40-2026-09核心系统维护团队与组织架构调整通知.md",
+      "department": "rd",
+      "permission_tags": [
+        "rd"
+      ],
+      "description": "2026-09-15生效的组织调整通知（与旧架构文档产生单值冲突，触发Wiki红绿Diff待审核！）",
+      "size_bytes": 1040,
+      "sha256": "c5e95c4fda8cfb16b50529855bf41df28ea32600495716cb952916b6f87dd63d"
+    }
+  ]
+}

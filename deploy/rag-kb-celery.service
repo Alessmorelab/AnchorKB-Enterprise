@@ -1,0 +1,28 @@
+[Unit]
+Description=RAG KB Celery worker
+After=network.target docker.service rag-kb-api.service
+Requires=docker.service
+
+[Service]
+User=ragkb
+Group=ragkb
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=rag-kb
+LogsDirectory=rag-kb
+Environment=HOME=/var/lib/rag-kb
+ReadWritePaths=/var/lib/rag-kb /var/log/rag-kb
+Type=simple
+WorkingDirectory=/www/wwwroot/rag-kb/backend
+EnvironmentFile=/www/wwwroot/rag-kb/.env
+ExecStart=/www/wwwroot/rag-kb/backend/.venv/bin/celery -A app.celery_app worker -l info --concurrency=2
+Restart=on-failure
+RestartSec=3
+StandardOutput=append:/var/log/rag-kb/celery.log
+StandardError=append:/var/log/rag-kb/celery.err.log
+
+[Install]
+WantedBy=multi-user.target
