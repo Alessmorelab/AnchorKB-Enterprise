@@ -4,6 +4,7 @@
 - 流式问答：按顺序驱动 RAG 节点，把 LLM token 实时通过 SSE 事件 yield 出来
 """
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -14,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.metrics import stage
-from app.core.scope import strategy
+from app.core.scope import step_sink, strategy
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
 from app.core.observability import build_trace_url, get_current_trace_id
@@ -269,6 +270,65 @@ class ChatService:
                 # load_context 是唯一需要 DB session 的节点，由 service 先填好再交给图。
                 state.update(await load_context(state, session))
 
+                # 1.5 问候 / 助手能力咨询 / 知识库目录盘点意图快速响应（不触发防幻觉拒答，严格遵守 RBAC）
+                from app.agent.intent import try_handle_conversational_intent
+
+                intent_reply = await try_handle_conversational_intent(
+                    question, permissions, session
+                )
+                if intent_reply is not None:
+                    state["answer"] = intent_reply.answer
+                    state["refused"] = False
+                    state["route"] = "original"
+                    state["query"] = question
+                    state["agent_steps"] = [intent_reply.step]
+                    verify_ok = VerifyResult(True, "助手能力引导与当前权限可见资产概览")
+                    await self._persist_user_message(state, session)
+                    yield {
+                        "event": "message_start",
+                        "data": {
+                            "user_message_id": str(state["user_message_id"]),
+                            "trace_id": trace_id,
+                            "trace_url": build_trace_url(trace_id),
+                            "cache_hit": False,
+                        },
+                    }
+                    yield {
+                        "event": "agent_step",
+                        "data": {"step": intent_reply.step},
+                    }
+                    yield {
+                        "event": "query_route",
+                        "data": _build_query_route_payload(state),
+                    }
+                    yield {
+                        "event": "agent_steps",
+                        "data": {"steps": [intent_reply.step]},
+                    }
+                    yield {"event": "citations", "data": {"citations": []}}
+                    for offset in range(0, len(intent_reply.answer), 48):
+                        yield {
+                            "event": "token",
+                            "data": {"delta": intent_reply.answer[offset : offset + 48]},
+                        }
+                    yield {
+                        "event": "verify_result",
+                        "data": _build_verify_payload(
+                            verify_ok, replacement_answer=None
+                        ),
+                    }
+                    await self._persist_assistant_message(
+                        state, session, verify_result=verify_ok
+                    )
+                    yield {
+                        "event": "message_end",
+                        "data": {
+                            "message_id": str(state["assistant_message_id"]),
+                            "refused": False,
+                        },
+                    }
+                    return
+
                 # 2. 语义缓存：相似度阈值 + 权限范围一致才视为命中。
                 # 命中时跳过整个图与 LLM，直接发缓存答案；query_embedding 在
                 # 未命中分支由 retrieve 节点重新算（这里不复用是为了让缓存查询
@@ -285,11 +345,7 @@ class ChatService:
                         yield event
                     return
 
-                # 3. 跑 RAG 子图：normalize_query → route_query → 检索决策循环 → rerank → judge
-                final_state = await get_rag_graph().ainvoke(state)
-                state.update(final_state)  # type: ignore[arg-type]
-
-                # 4. user 消息落库 + 首次提问自动改会话标题
+                # 3. user 消息先落库并立即下发 message_start，便于前端实时渲染 Agent 执行时间轴
                 await self._persist_user_message(state, session)
 
                 yield {
@@ -302,79 +358,129 @@ class ChatService:
                     },
                 }
 
-                # 4. 调试面板事件：query 路由 → agent 决策 → 引用
-                yield {
-                    "event": "query_route",
-                    "data": _build_query_route_payload(state),
-                }
-                yield {
-                    "event": "agent_steps",
-                    "data": {"steps": _serialize_agent_steps(state)},
-                }
+                # 4. 跑 RAG 子图，同时通过 step_sink 实时推送每一步 Agent 规划/工具调用/反思事件
+                queue: asyncio.Queue[dict | None] = asyncio.Queue()
+                graph_task = gen_task = None
+                sink_token = step_sink.set(queue)
+                try:
+                    async def _run_graph() -> dict:
+                        try:
+                            return await get_rag_graph().ainvoke(state)
+                        finally:
+                            await queue.put(None)
 
-                # 拒答路径下不下发 citations，retrieved_chunks 可能还残留 agent 循环
-                # 中途某一轮的候选（被 observe_context 判为不足），但语义上既然已经拒答，
-                # 前端就不该再展示这些参考资料
-                citations_payload = (
-                    []
-                    if state.get("refused")
-                    else [
-                        _serialize_citation(c, ordinal=i)
-                        for i, c in enumerate(
-                            state.get("retrieved_chunks", []), start=1
-                        )
-                    ]
-                )
-                yield {
-                    "event": "citations",
-                    "data": {"citations": citations_payload},
-                }
+                    graph_task = asyncio.create_task(_run_graph())
+                    while True:
+                        step_item = await queue.get()
+                        if step_item is None:
+                            break
+                        yield {"event": "agent_step", "data": {"step": step_item}}
+                    final_state = await graph_task
+                    state.update(final_state)  # type: ignore[arg-type]
 
-                # 5. 生成：拒答直接走拒答文案；否则逐 token 流式
-                verify_result: VerifyResult | None = None
-                if state.get("refused"):
+                    # 调试面板事件：query 路由 → agent 决策快照 → 引用
                     yield {
-                        "event": "token",
-                        "data": {"delta": state["answer"]},
+                        "event": "query_route",
+                        "data": _build_query_route_payload(state),
                     }
-                else:
-                    start = time.perf_counter()
-                    answer_parts: list[str] = []
-                    async for delta in stream_generate(state):
-                        answer_parts.append(delta)
-                        if not settings.verify_answer_enabled:
-                            yield {"event": "token", "data": {"delta": delta}}
-                    state["answer"] = "".join(answer_parts)
-                    stage("generate", start)
+                    yield {
+                        "event": "agent_steps",
+                        "data": {"steps": _serialize_agent_steps(state)},
+                    }
 
-                    # 6. 答案校验，verify 失败替换为拒答文案
-                    if settings.verify_answer_enabled:
-                        verify_result = state["verdict"]
-                        replacement = (
-                            REFUSAL_ANSWER if not verify_result.verified else None
-                        )
-                        if not verify_result.verified:
-                            # 严格按 PRD：替换成统一拒答文案 + 标 refused，
-                            # 前端按 replacement_answer 覆盖正文 + 清空引用
-                            state["answer"] = REFUSAL_ANSWER
-                            state["refused"] = True
+                    citations_payload = (
+                        []
+                        if state.get("refused")
+                        else [
+                            _serialize_citation(c, ordinal=i)
+                            for i, c in enumerate(
+                                state.get("retrieved_chunks", []), start=1
+                            )
+                        ]
+                    )
+                    yield {
+                        "event": "citations",
+                        "data": {"citations": citations_payload},
+                    }
+
+                    # 5. 生成：拒答直接走拒答文案；否则流式生成并实时推送核验/自修复步骤
+                    verify_result: VerifyResult | None = None
+                    if state.get("refused"):
                         yield {
-                            "event": "verify_result",
-                            "data": _build_verify_payload(
-                                verify_result, replacement_answer=replacement
-                            ),
+                            "event": "token",
+                            "data": {"delta": state["answer"]},
                         }
+                    else:
+                        start = time.perf_counter()
+                        answer_parts: list[str] = []
+                        if settings.verify_answer_enabled:
+                            gen_queue: asyncio.Queue[dict | None] = asyncio.Queue()
+                            step_sink.set(gen_queue)
 
-                        if verify_result.verified:
-                            for offset in range(0, len(state["answer"]), 36):
-                                yield {
-                                    "event": "token",
-                                    "data": {
-                                        "delta": state["answer"][offset : offset + 36]
-                                    },
-                                }
+                            async def _run_gen() -> None:
+                                try:
+                                    async for delta in stream_generate(state):
+                                        answer_parts.append(delta)
+                                finally:
+                                    await gen_queue.put(None)
+
+                            gen_task = asyncio.create_task(_run_gen())
+                            while True:
+                                step_item = await gen_queue.get()
+                                if step_item is None:
+                                    break
+                                yield {"event": "agent_step", "data": {"step": step_item}}
+                            await gen_task
                         else:
-                            yield {"event": "token", "data": {"delta": ""}}
+                            async for delta in stream_generate(state):
+                                answer_parts.append(delta)
+                                yield {"event": "token", "data": {"delta": delta}}
+                        state["answer"] = "".join(answer_parts)
+                        stage("generate", start)
+
+                        if state.get("agent_steps"):
+                            yield {
+                                "event": "agent_steps",
+                                "data": {"steps": _serialize_agent_steps(state)},
+                            }
+
+                        # 6. 答案校验，verify 失败替换为拒答文案
+                        if settings.verify_answer_enabled:
+                            verify_result = state["verdict"]
+                            replacement = (
+                                REFUSAL_ANSWER if not verify_result.verified else None
+                            )
+                            if not verify_result.verified:
+                                state["answer"] = REFUSAL_ANSWER
+                                state["refused"] = True
+                            yield {
+                                "event": "verify_result",
+                                "data": _build_verify_payload(
+                                    verify_result, replacement_answer=replacement
+                                ),
+                            }
+
+                            if verify_result.verified:
+                                for offset in range(0, len(state["answer"]), 36):
+                                    yield {
+                                        "event": "token",
+                                        "data": {
+                                            "delta": state["answer"][
+                                                offset : offset + 36
+                                            ]
+                                        },
+                                    }
+                            else:
+                                yield {"event": "token", "data": {"delta": ""}}
+                finally:
+                    step_sink.reset(sink_token)
+                    # 浏览器中止或撤权中断时，不让后台模型调用脱离请求继续运行。
+                    tasks = [t for t in (graph_task, gen_task) if t is not None]
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    if tasks:
+                        await asyncio.gather(*tasks, return_exceptions=True)
 
                 # 7. assistant 消息 + citations 同事务落库（保证两者原子）
                 await self._persist_assistant_message(

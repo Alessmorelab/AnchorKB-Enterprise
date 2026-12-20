@@ -19,6 +19,13 @@ from app.workflows.rag_state import RAGState
 
 
 async def retrieve(state: RAGState) -> RAGState:
+    from app.core.scope import strategy
+
+    if strategy.get() == "agent" and settings.agent_loop_enabled and not settings.local_mode:
+        from app.agent.engine import execute_agent_tools
+
+        return await execute_agent_tools(state)
+
     retriever = HybridRetriever()
     recall_top_k = settings.retrieval_recall_top_k
     permissions = state.get("permissions")

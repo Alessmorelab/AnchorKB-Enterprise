@@ -12,6 +12,13 @@ from app.workflows.rag_state import RAGState
 
 
 async def observe_context(state: RAGState) -> RAGState:
+    from app.core.scope import strategy
+
+    if strategy.get() == "agent" and settings.agent_loop_enabled and not settings.local_mode:
+        from app.agent.engine import reflect_agent_context
+
+        return await reflect_agent_context(state)
+
     chunks: list[RetrievedChunk] = state.get("retrieved_chunks", [])
     sufficient = _is_sufficient(chunks)
     top_score = (

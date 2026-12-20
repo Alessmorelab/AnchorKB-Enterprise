@@ -170,3 +170,90 @@ def test_listed_company_dataset_integrity():
     for case in cases:
         for doc_name in case.expected_document_names:
             assert doc_name in existing_files, f"缺失上市公司语料文件: {doc_name}"
+
+
+def test_agent_safe_calculate_and_evidence_pool():
+    from uuid import uuid4
+
+    from app.agent.tools import merge_evidence_pool, safe_calculate
+    from app.api.schemas.chat import AgentStep
+    from app.retrieval.vector_retriever import RetrievedChunk
+    from app.workflows.nodes.rerank import _balance_by_groups
+
+    # 1. 安全沙箱计算器：支持财务百分比与四则运算，拦截非法代码注入
+    fmt, val = safe_calculate("(382.51 / 1620.80 - 647.38 / 2864.50) * 100")
+    assert val == pytest.approx(1.0, abs=0.05)
+    assert fmt
+    fmt_pct, val_pct = safe_calculate("2864.50 * 65.6%")
+    assert val_pct == pytest.approx(1879.112, abs=0.01)
+    assert "1,879.112" == fmt_pct
+    with pytest.raises(ValueError):
+        safe_calculate("__import__('os').system('echo hacked')")
+    with pytest.raises(ValueError):
+        safe_calculate("2 ** 1000")
+
+    # 2. 跨轮增量证据池：第二轮不覆盖第一轮证据，且合并来源与图谱元数据
+    c1_id, c2_id = uuid4(), uuid4()
+    doc1_id, doc2_id = uuid4(), uuid4()
+    c1 = RetrievedChunk(
+        chunk_id=c1_id,
+        document_id=doc1_id,
+        document_name="03-重大合同与关联交易审批授权矩阵(2026版).md",
+        content="单笔 2000 万元非关联采购合同需经总经理及董事长审批。",
+        page_no=None,
+        section_path="审批矩阵",
+        score=0.71,
+        sources=("vector",),
+        vector_score=0.71,
+        rerank_score=0.82,
+    )
+    c2 = RetrievedChunk(
+        chunk_id=c2_id,
+        document_id=doc2_id,
+        document_name="14-固定资产与GPU算力集群采购折旧管理办法.md",
+        content="GPU 算力集群按 4 年直线法计提折旧。",
+        page_no=None,
+        section_path="折旧年限",
+        score=0.68,
+        sources=("vector", "keyword"),
+        vector_score=0.68,
+        rerank_score=0.76,
+    )
+    pool, added1 = merge_evidence_pool({}, [c1])
+    assert added1 == 1
+    pool, added2 = merge_evidence_pool(pool, [c2])
+    assert added2 == 1
+    assert len(pool) == 2
+
+    # 3. 多子目标均衡精排：确保两个子目标组都能进入最终 Top 槽位
+    balanced = _balance_by_groups([c1, c2], [[str(c1_id)], [str(c2_id)]], limit=2)
+    assert {str(c.chunk_id) for c in balanced} == {str(c1_id), str(c2_id)}
+
+    # 4. 新版 AgentStep schema 兼容 plan / tool_call / calculate / repair
+    step = AgentStep.model_validate(
+        {
+            "round": 1,
+            "action": "tool_call",
+            "tool": "wiki_lookup",
+            "reason": "检查待审批冲突",
+            "query": "星穹 API 网关",
+            "new_chunks": 2,
+            "pool_size": 8,
+            "duration_ms": 42,
+        }
+    )
+    assert step.tool == "wiki_lookup"
+    assert step.pool_size == 8
+
+
+def test_conversational_intent_boundaries():
+    from app.agent.intent import classify_conversational_intent
+
+    assert classify_conversational_intent("你好") == "greeting"
+    assert classify_conversational_intent("你能做什么") == "capability"
+    assert classify_conversational_intent("你可以帮我干嘛？") == "capability"
+    assert classify_conversational_intent("知识库里有哪些文档？") == "catalog"
+    # 业务事实与域外问题绝不误匹配
+    assert classify_conversational_intent("明天北京天气怎么样") is None
+    assert classify_conversational_intent("苹果公司2025年营收是多少") is None
+    assert classify_conversational_intent("星图数科2025年研发费用是多少") is None

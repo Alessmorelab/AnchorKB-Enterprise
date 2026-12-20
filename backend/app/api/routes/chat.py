@@ -139,17 +139,38 @@ async def stream_chat(
     service = ChatService(session)
     mode = payload.mode
     if mode == "auto":
+        q = payload.question
+        multi_q = q.count("？") + q.count("?") >= 2
         mode = (
             "agent"
-            if len(payload.question) > 35
+            if multi_q
+            or len(q) > 28
             or any(
-                x in payload.question
-                for x in ("对比", "分别", "分析", "排查", "以及", "同时")
+                x in q
+                for x in (
+                    "对比",
+                    "比较",
+                    "分别",
+                    "分析",
+                    "排查",
+                    "以及",
+                    "同时",
+                    "并且",
+                    "计算",
+                    "同比",
+                    "增长",
+                    "费用率",
+                    "变化",
+                    "冲突",
+                    "变更",
+                    "调整",
+                    "审批",
+                    "汇总",
+                )
             )
             else "graph"
             if any(
-                x in payload.question
-                for x in ("依赖", "关联", "负责", "维护", "上游", "下游")
+                x in q for x in ("依赖", "关联", "负责", "维护", "上游", "下游")
             )
             else "hybrid"
         )

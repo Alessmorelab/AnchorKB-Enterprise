@@ -17,6 +17,13 @@ from app.workflows.rag_state import QueryRoute, RAGState
 
 
 async def plan_retrieval(state: RAGState) -> RAGState:
+    from app.core.scope import strategy
+
+    if strategy.get() == "agent" and settings.agent_loop_enabled and not settings.local_mode:
+        from app.agent.engine import plan_agent_step
+
+        return await plan_agent_step(state)
+
     steps = list(state.get("agent_steps", []))
     current_route: QueryRoute = state.get("route", "original")
     current_query = state.get("query") or state["question"]

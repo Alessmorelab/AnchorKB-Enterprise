@@ -11,7 +11,17 @@ from app.core.observability import build_trace_url
 MessageRoleValue = Literal["user", "assistant", "system"]
 QueryRouteValue = Literal["original", "rewrite", "hyde", "multi_query"]
 AgentActionValue = Literal[
-    "initial", "proceed", "rewrite_query", "switch_route", "refuse"
+    "initial",
+    "proceed",
+    "rewrite_query",
+    "switch_route",
+    "refuse",
+    "plan",
+    "tool_call",
+    "reflect",
+    "calculate",
+    "repair",
+    "synthesize",
 ]
 
 
@@ -26,20 +36,26 @@ class QueryRouteRead(BaseModel):
 
 
 class AgentStep(BaseModel):
-    """Agentic RAG 单轮决策 + 观察快照。
-
-    plan_retrieval 先填决策字段（round / action / reason / route / query），
-    retrieve 跑完后 observe_context 回填观察字段（retrieved_count / top_score / sufficient）。
-    """
+    """Agentic RAG 单步决策 / 工具调用 / 反思观察快照（向后兼容旧历史消息）。"""
 
     round: int
     action: AgentActionValue
     reason: str
-    route: QueryRouteValue
-    query: str
+    route: QueryRouteValue = "original"
+    query: str = ""
     retrieved_count: int | None = None
     top_score: float | None = None
     sufficient: bool | None = None
+    # Agentic RAG v2 扩展观测字段
+    tool: str | None = None
+    tool_args: dict | None = None
+    thought: str | None = None
+    sub_goals: list[str] | None = None
+    observation: str | None = None
+    new_chunks: int | None = None
+    pool_size: int | None = None
+    duration_ms: int | None = None
+    status: str | None = None
 
 
 class ConversationCreate(BaseModel):

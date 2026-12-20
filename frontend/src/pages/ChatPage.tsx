@@ -46,9 +46,9 @@ const { TextArea } = Input
 const STORAGE_KEY_PREFIX = 'rag.chat.conversation_id'
 const REFUSAL_ANSWER = '抱歉，知识库中没有找到与该问题相关的可靠依据。'
 const SUGGESTIONS = [
-  '根据腾讯控股 2025 年度报告，2025 年总收入、毛利和归母盈利分别是多少？',
-  '根据《劳动合同法》，不同合同期限的试用期上限和试用期工资底线分别是多少？',
-  '对比企业数据分级标准 RED/ORANGE/YELLOW/GREEN 与中国《个保法》违规罚则',
+  '单笔 2,000 万元非关联采购合同需要哪些层级审批？如果涉及 GPU 算力集群，折旧年限是多少？',
+  '星穹 API 网关目前由哪个团队维护？它的上下游依赖关系与核心限流配置是什么？',
+  '对比星图数科 2025 年全年与 2026 年上半年营收和研发费用，并计算研发费用率变化',
 ]
 
 type AssistantStatus = 'streaming' | 'done' | 'error'
@@ -96,6 +96,8 @@ function applyChatEvent(prev: UiMessage, event: ChatStreamEvent, t0: number): Ui
       }
     case 'query_route':
       return { ...prev, queryRoute: event.queryRoute }
+    case 'agent_step':
+      return { ...prev, agentSteps: [...(prev.agentSteps ?? []), event.step] }
     case 'agent_steps':
       return { ...prev, agentSteps: event.steps }
     case 'citations':
@@ -634,6 +636,13 @@ function AssistantCard({
         />
       )}
 
+      {message.agentSteps && message.agentSteps.length > 0 && (
+        <AgentStepsPanel
+          steps={message.agentSteps}
+          isStreaming={message.status === 'streaming'}
+        />
+      )}
+
       {message.content ? (
         <div style={{ fontSize: 13.5, lineHeight: 1.7 }}>
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
@@ -642,7 +651,10 @@ function AssistantCard({
         </div>
       ) : message.status === 'streaming' ? (
         <Space style={{ color: 'var(--obs-muted)' }}>
-          <Spin size="small" /> 正在执行权限检查、多路检索与句级核验…
+          <Spin size="small" />
+          {message.agentSteps && message.agentSteps.length > 0
+            ? '正在汇总跨轮证据并执行逐句引用核验…'
+            : '正在执行权限检查、任务规划与多工具检索…'}
         </Space>
       ) : null}
 
@@ -651,11 +663,13 @@ function AssistantCard({
           <Tag color="blue" style={{ margin: 0 }}>权限检查</Tag>
           <span>→</span>
           <Tag color="purple" style={{ margin: 0 }}>
-            {message.queryRoute?.route || 'original'}
+            {message.agentSteps && message.agentSteps.some((s) => s.action === 'plan')
+              ? `Agent · ${message.agentSteps.length} 步`
+              : message.queryRoute?.route || 'original'}
           </Tag>
           <span>→</span>
           <Tag color="cyan" style={{ margin: 0 }}>
-            混合检索 ({message.citations.length})
+            证据池 ({message.citations.length})
           </Tag>
           <span>→</span>
           <Tag color={message.refused ? 'orange' : 'green'} style={{ margin: 0 }}>
@@ -668,9 +682,6 @@ function AssistantCard({
         <TraceIdPanel traceId={message.traceId} traceUrl={message.traceUrl} />
       )}
       {message.queryRoute && <QueryRoutePanel queryRoute={message.queryRoute} />}
-      {message.agentSteps && message.agentSteps.length > 0 && (
-        <AgentStepsPanel steps={message.agentSteps} />
-      )}
     </div>
   )
 }

@@ -7,10 +7,7 @@ export type ClientOptions = {
 /**
  * AgentStep
  *
- * Agentic RAG 单轮决策 + 观察快照。
- *
- * plan_retrieval 先填决策字段（round / action / reason / route / query），
- * retrieve 跑完后 observe_context 回填观察字段（retrieved_count / top_score / sufficient）。
+ * Agentic RAG 单步决策 / 工具调用 / 反思观察快照（向后兼容旧历史消息）。
  */
 export type AgentStep = {
     /**
@@ -20,7 +17,7 @@ export type AgentStep = {
     /**
      * Action
      */
-    action: 'initial' | 'proceed' | 'rewrite_query' | 'switch_route' | 'refuse';
+    action: 'initial' | 'proceed' | 'rewrite_query' | 'switch_route' | 'refuse' | 'plan' | 'tool_call' | 'reflect' | 'calculate' | 'repair' | 'synthesize';
     /**
      * Reason
      */
@@ -28,11 +25,11 @@ export type AgentStep = {
     /**
      * Route
      */
-    route: 'original' | 'rewrite' | 'hyde' | 'multi_query';
+    route?: 'original' | 'rewrite' | 'hyde' | 'multi_query';
     /**
      * Query
      */
-    query: string;
+    query?: string;
     /**
      * Retrieved Count
      */
@@ -45,6 +42,44 @@ export type AgentStep = {
      * Sufficient
      */
     sufficient?: boolean | null;
+    /**
+     * Tool
+     */
+    tool?: string | null;
+    /**
+     * Tool Args
+     */
+    tool_args?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Thought
+     */
+    thought?: string | null;
+    /**
+     * Sub Goals
+     */
+    sub_goals?: Array<string> | null;
+    /**
+     * Observation
+     */
+    observation?: string | null;
+    /**
+     * New Chunks
+     */
+    new_chunks?: number | null;
+    /**
+     * Pool Size
+     */
+    pool_size?: number | null;
+    /**
+     * Duration Ms
+     */
+    duration_ms?: number | null;
+    /**
+     * Status
+     */
+    status?: string | null;
 };
 
 /**

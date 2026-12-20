@@ -59,6 +59,8 @@ def _after_observe(state: RAGState) -> str:
 
     if strategy.get() != "agent" or not settings.agent_loop_enabled:
         return "rerank"
+    if state.get("agent_force_refuse"):
+        return "refuse"
     if state.get("context_sufficient"):
         return "rerank"
     if state.get("retrieval_round", 0) >= settings.agent_max_rounds:
@@ -97,7 +99,7 @@ def _build_graph():
     builder.add_conditional_edges(
         "observe_context",
         _after_observe,
-        {"plan": "plan_retrieval", "rerank": "rerank"},
+        {"plan": "plan_retrieval", "rerank": "rerank", "refuse": "refuse"},
     )
     builder.add_edge("rerank", "judge_context")
     builder.add_conditional_edges(

@@ -15,9 +15,9 @@ from app.llm.reranker import get_reranker
 from app.workflows.rag_state import RAGState
 
 
-def _top(chunks):
+def _top(chunks, limit: int | None = None):
     # 两跳路径应同时携带两端证据。如果其中一端被精排裁掉，不显示不完整的路径。
-    top = chunks[: settings.retrieval_top_k]
+    top = chunks[: (limit or settings.retrieval_top_k)]
     paths = [c.graph_path for c in top if c.graph_hops == 2]
     return {
         "retrieved_chunks": [
@@ -34,9 +34,60 @@ def _top(chunks):
     }
 
 
+def _balance_by_groups(chunks, groups: list[list[str]], limit: int):
+    """多子目标 Agent 检索：优先保证每个检索子目标至少有最优片段进入 Top 槽位，再按精排分补齐。"""
+    if len(groups) <= 1 or not chunks:
+        return chunks[:limit]
+    by_id = {str(c.chunk_id): c for c in chunks}
+    picked: list = []
+    seen: set[str] = set()
+    for group in groups:
+        candidates = [by_id[cid] for cid in group if cid in by_id and cid not in seen]
+        if not candidates:
+            continue
+        best = max(
+            candidates,
+            key=lambda c: (
+                c.rerank_score if c.rerank_score is not None else -1.0,
+                c.vector_score if c.vector_score is not None else -1.0,
+                c.rrf_score if c.rrf_score is not None else c.score,
+            ),
+        )
+        if best.rerank_score is None or best.rerank_score >= max(
+            0.18, settings.rerank_min_score * 0.65
+        ):
+            picked.append(best)
+            seen.add(str(best.chunk_id))
+        if len(picked) >= min(limit, 4):
+            break
+    for c in chunks:
+        cid = str(c.chunk_id)
+        if cid in seen:
+            continue
+        picked.append(c)
+        seen.add(cid)
+        if len(picked) >= limit:
+            break
+    if picked and chunks and str(picked[0].chunk_id) != str(chunks[0].chunk_id):
+        top0_id = str(chunks[0].chunk_id)
+        picked = [chunks[0]] + [c for c in picked if str(c.chunk_id) != top0_id]
+    return picked[:limit]
+
+
 async def rerank(state: RAGState) -> RAGState:
     chunks = state.get("retrieved_chunks", [])
     from app.core.scope import strategy
+
+    sub_goals = state.get("sub_goals") or []
+    groups = state.get("tool_chunk_groups") or []
+    is_multi_agent = strategy.get() == "agent" and (
+        len(sub_goals) > 1 or len(groups) > 1
+    )
+    target_k = (
+        min(8, max(settings.retrieval_top_k, len(sub_goals) * 3))
+        if is_multi_agent
+        else settings.retrieval_top_k
+    )
 
     if strategy.get() == "vector":
         return _top(chunks)
@@ -76,10 +127,16 @@ async def rerank(state: RAGState) -> RAGState:
         ranked.sort(key=lambda item: item.rerank_score, reverse=True)
         return _top([c for c in ranked if c.rerank_score >= settings.rerank_min_score])
     if not settings.rerank_enabled or len(chunks) <= 1:
-        return _top(chunks)
+        return _top(
+            _balance_by_groups(chunks, groups, target_k) if is_multi_agent else chunks,
+            limit=target_k,
+        )
 
     reranked = await get_reranker().rerank(state["query"], chunks)
-    result = _top(reranked)
+    final_list = (
+        _balance_by_groups(reranked, groups, target_k) if is_multi_agent else reranked
+    )
+    result = _top(final_list, limit=target_k)
     if strategy.get() in ("graph", "agent", "hybrid"):
         await expand_evidence(result["retrieved_chunks"], state)
     return result

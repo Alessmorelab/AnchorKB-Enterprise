@@ -43,13 +43,20 @@ class RAGState(TypedDict, total=False):
     # 是否触发拒答（检索不足）。True 时跳过 generate
     refused: bool
 
-    # Agentic RAG 循环：plan_retrieval / observe_context 产出
-    # agent_steps 每一项形如 {round, action, reason, route, query, retrieved_count, top_score, sufficient}
-    # 由 plan_retrieval 追加"决策"字段、observe_context 回填"观察"字段，避免分两条记录
+    # Agentic RAG 循环：plan_retrieval / retrieve / observe_context 产出
     agent_steps: list[dict]
     retrieval_round: int
     # observe_context 判定本轮候选是否足够；True 时图走出循环进入 rerank
     context_sufficient: bool
+    # Agentic RAG v2：任务拆解、跨轮增量证据池、工具笔记与提前拒答信号
+    agent_plan_done: bool
+    agent_complexity: str
+    agent_force_refuse: bool
+    sub_goals: list[str]
+    pending_tool_calls: list[dict]
+    evidence_pool: dict[str, RetrievedChunk]
+    tool_chunk_groups: list[list[str]]
+    tool_notes: list[str]
 
     # rerank 后基于 Top1 score 的拒答闸门
     # False 时图走向 refuse 节点；True 时图走向 END

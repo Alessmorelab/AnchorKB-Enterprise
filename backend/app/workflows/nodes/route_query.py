@@ -12,6 +12,11 @@ from app.workflows.rag_state import RAGState
 async def route_query(state: RAGState) -> RAGState:
     from app.core.scope import strategy
 
+    # agent 模式（在线）由新版结构化 Planner 统一完成任务拆解与多工具调度，
+    # 跳过旧版单次 QueryRewriter 调用以减少多余 LLM 耗时
+    if strategy.get() == "agent" and settings.agent_loop_enabled and not settings.local_mode:
+        return {"route": "original"}
+
     if strategy.get() != "agent" or not settings.query_route_enabled:
         # 关闭路由：直接走原始查询，保留 normalize_query 透传的 state["query"]
         return {"route": "original"}

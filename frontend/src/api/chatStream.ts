@@ -24,6 +24,10 @@ export interface ChatQueryRouteEvent {
   type: 'query_route'
   queryRoute: QueryRouteRead
 }
+export interface ChatAgentStepEvent {
+  type: 'agent_step'
+  step: AgentStep
+}
 export interface ChatAgentStepsEvent {
   type: 'agent_steps'
   steps: AgentStep[]
@@ -60,6 +64,7 @@ export interface ChatErrorEvent {
 export type ChatStreamEvent =
   | ChatStartEvent
   | ChatQueryRouteEvent
+  | ChatAgentStepEvent
   | ChatAgentStepsEvent
   | ChatCitationsEvent
   | ChatTokenEvent
@@ -128,6 +133,11 @@ export async function streamChat({
             break
           case 'query_route':
             onEvent({ type: 'query_route', queryRoute: data as QueryRouteRead })
+            break
+          case 'agent_step':
+            if (data.step) {
+              onEvent({ type: 'agent_step', step: data.step as AgentStep })
+            }
             break
           case 'agent_steps':
             onEvent({ type: 'agent_steps', steps: (data.steps ?? []) as AgentStep[] })
