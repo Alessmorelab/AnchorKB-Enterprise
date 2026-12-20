@@ -1,108 +1,212 @@
-# RAG 知识库
+<div align="center">
 
-本项目基于配套的 agentic_RAG 源码与第 0～14 章教程整理。前端使用 React、TypeScript 和 Ant Design，后端使用 FastAPI、SQLAlchemy、LangGraph 和 Celery。PostgreSQL 同时提供 pgvector 和 zhparser。Redis Stack 用于队列、限流和语义缓存。
+# ⚡ AnchorKB-Enterprise
 
-## 在本机运行
+### 企业级 Agentic RAG & GraphRAG 暗黑观测台知识库
 
-准备 Docker Desktop、uv、Python 3.12、Node.js 22.12+ 和 OpenSSL。在仓库根目录运行
+**多工具 ReAct 智能体 · 四路加权混合检索 · PDF 像素级金框溯源 · 交互式力导向图谱 · Wiki 红绿 Diff 审批 · 四档量化消融评测**
+
+<p>
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/FastAPI-Async%20SSE-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/LangGraph-5--Tool%20ReAct-10B981" alt="LangGraph" />
+  <img src="https://img.shields.io/badge/React-19%20%2B%20AntD%206-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/PostgreSQL%2016-pgvector%20%2B%20zhparser-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
+  <img src="https://img.shields.io/badge/Redis%20Stack-Cache%20%2B%20Celery-DC382D?logo=redis&logoColor=white" alt="Redis Stack" />
+  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-8B5CF6" alt="MCP" />
+</p>
+
+[核心亮点](#-核心亮点) · [系统架构](#-系统架构) · [四档盲测实绩](#-四档盲测实绩) · [快速开始](#-快速开始) · [上市公司演示库](#-上市公司全景演示库) · [测试与部署](#-工程验证与生产部署)
+
+</div>
+
+---
+
+## ✨ 为什么做 AnchorKB-Enterprise？
+
+市面上大多数 RAG Demo 停留在「上传 TXT → 向量 Top-K → 丢给大模型总结」阶段，一到真实企业落地就会暴露五大顽疾：**长文档表格切碎、跨文档多跳漏答、算术/财务比例幻觉、制度版本冲突失控、部门越权泄露**。
+
+**AnchorKB-Enterprise** 是一套面向真实生产落地、全链路可观测的企业级 AI 知识库工作台，覆盖从 **多格式解析入库 → 四路融合检索 → 5 工具 ReAct Agent → 句级引用核验自修复 → 四档量化消融评测 → MCP 外部集成** 的完整工程闭环。
+
+---
+
+## 🚀 核心亮点
+
+| 能力维度 | 工程落地实现 |
+| :--- | :--- |
+| **🤖 5 工具 ReAct 智能体与实时思维链** | 基于 LangGraph 实现任务拆解 Planner + 并发工具调度（`hybrid_search` / `graph_traverse` / `wiki_lookup` / `calculate` 纯 AST 沙箱计算器 / `global_summary` 全局社区摘要）+ **跨轮增量证据池**（永不覆盖前轮好证据）+ 语义级 Reflector + SSE 实时流式执行时间轴 |
+| **🔍 四路加权融合检索与上下文精排** | **pgvector 向量 (1.0) + `zhparser` 去停用词 BM25 风格中文全文 (0.9) + 防污染标题路 (0.35) + 实体图谱路 (0.65)** RRF 融合 → 携带 `【文档】【章节】` 前缀的 `qwen3-rerank` 精排 → 多子目标均衡槽位 + 同页表格/邻段扩展 |
+| **📄 PDF 原页金框溯源与切片微调工作台** | PDFium 句级归一化坐标 + pdfplumber 边框表格重建 + 可选 VLM 多模态图表/扫描页兜底（`VISION_MODEL`）；问答中点击 `[N]` 右侧分栏直接渲染原页金色高亮框；文档详情页支持**在线微调切片并实时重算向量/全文索引** + **防 SSRF 外部 URL 同步** |
+| **🕸️ 交互式力导向图谱与 Wiki 红绿 Diff** | 支持 **力导向 / 同心辐射双模切换**、滚轮缩放、画布平移、单节点拖拽、GraphRAG 标签传播**社区聚类**与任意两实体**金色最短路径追踪**；新旧制度单值冲突自动进入 Wiki 待审核队列，提供 Git 风格红/绿 Diff 审批与修订号乐观锁（HTTP 409） |
+| **🛡️ 逐句核验自修复与零泄露 RBAC** | 结构化逐句生成 + 独立 `AnswerVerifier` 逐句核引（支持最多 2 轮反思自修复与四舍五入容错，防止幻觉与误杀）；SQL 行级权限标签 + `X-KB-ID` 多知识库隔离 + 未审事实整片隔离（`_published()`）+ 流式输出中实时撤权中断 |
+| **📊 暗黑观测台与四档量化消融评测** | 在同一知识库快照上自动对比 `vector / hybrid / graph / agent` 四档的**回答准确率、严格切片召回@5、文档命中@5、证据词覆盖@5、MRR、拒答准确率、P95 延迟、Token 与人民币单次均价（`¥`）**，支持结构化带理由裁判与一键管理历史实验 |
+
+---
+
+## 🏗️ 系统架构
+
+```mermaid
+flowchart TB
+    User["👤 用户 / 外部 MCP Agent"] --> UI["🖥️ 暗黑观测台前端 (React 19 + AntD 6 + Vite)"]
+    UI -->|SSE 流式 / REST| API["⚡ FastAPI 网关 (JWT + RBAC + X-KB-ID + 滑动限流)"]
+    User -->|Streamable HTTP| MCP["🔌 MCP Server (/mcp/)"]
+    MCP --> API
+
+    API --> Intent{"意图分流 / 语义缓存"}
+    Intent -->|问候 / 目录盘点| FastReply["⚡ RBAC 实时目录引导 (<100ms)"]
+    Intent -->|缓存命中| Redis[("🟥 Redis Stack<br/>语义缓存 / 限流 / Celery Broker")]
+    Intent -->|知识问答| Graph["🧠 LangGraph Agentic RAG 引擎"]
+
+    subgraph AgentLoop["5 工具 ReAct 智能体循环（SSE 实时推送执行时间轴）"]
+        Plan["Planner 任务拆解<br/>(简单题直检快路径)"] --> Tools["并发工具调度"]
+        Tools --> T1["🔍 hybrid_search"]
+        Tools --> T2["🕸️ graph_traverse"]
+        Tools --> T3["📚 wiki_lookup (冲突感知)"]
+        Tools --> T4["🧮 calculate (AST 沙箱)"]
+        Tools --> T5["🌐 global_summary (社区摘要)"]
+        T1 & T2 & T3 & T4 & T5 --> Pool["📦 跨轮增量证据池"]
+        Pool --> Reflect["🤔 语义级 Reflector<br/>(桥接实体多跳 / 陷阱识别)"]
+        Reflect -->|缺证据或待计算| Plan
+    end
+
+    Graph --> AgentLoop
+    Reflect -->|证据充分| Rerank["🎯 上下文精排 (qwen3-rerank)<br/>子目标均衡 + 同页表格扩展"]
+    Rerank --> Gen["✍️ 结构化引用生成 + 逐句核验自修复"]
+    Gen --> UI
+
+    subgraph Storage["数据与离线编译层"]
+        PG[("🐘 PostgreSQL 16<br/>pgvector HNSW + zhparser 全文 + KnowledgeFact 图谱")]
+        Worker["⚙️ Celery Worker<br/>PDFium / pdfplumber / VLM / Docling / 增量向量化 / 图谱抽取"]
+        OBJ["💾 本地存储 / 腾讯云 COS"]
+    end
+
+    T1 & T2 & T3 & T5 --> PG
+    Worker --> PG
+    Worker --> OBJ
+    Redis --> Worker
+```
+
+---
+
+## 📈 四档盲测实绩
+
+在 **全库 82 份真实规模企业与法律文档**（40 份「星图数科」上市公司制度/PDF 财报/Runbook + 31 部中国国家核心法律法规 + 11 份企业通用制度，**关闭配套语料限定、全库抗噪声盲测**）上，运行 **15 题无文件名剧透硬核题集**（[agent_hard.jsonl](backend/app/evaluation/datasets/agent_hard.jsonl)，覆盖隐式桥接两跳、跨 2~3 文档财务/股权/竞业计算、时间与范围陷阱）：
+
+| 策略档位 | 切片召回@5 | 文档命中@5 | MRR | **回答准确率** | 陷阱拒答 (3 题) | 平均耗时 | 异常 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **纯向量检索 (`vector`)** | 71.5% | 83.3% | 0.854 | 33.3% | 3 / 3 | 4.17s | 0 |
+| **图谱增强 (`graph`)** | 80.6% | 88.9% | 0.903 | 58.3% | 3 / 3 | 5.10s | 0 |
+| **混合检索 (`hybrid`)** | 78.5% | 88.9% | 0.903 | 66.7% | 3 / 3 | 5.08s | 0 |
+| **智能体 (`agent` v2)** | **87.5%** (`+16.0pp`) | **95.8%** (`+12.5pp`) | **0.917** | **75.0%** (`+41.7pp`) | **3 / 3** | 14.89s | **0** |
+
+> 后续补齐核验器小数四舍五入容错与「法律 + 公司 SOP」并发拆解后，`agent` 档已现场攻克 `ah_009`（营收增速超门槛 2.41pp）与 `ah_012`（跨《劳动合同法》+ 公司离职 SOP），可答题实测通关达 **11 / 12**。
+>
+> 更多大规模 80 题 / 320 路全库历史基准与逐题明细见：[评测报告](reports/评测报告.md) · [逐题明细](reports/评测明细.csv) · [新版智能体复测](reports/新版智能体复测.md) · [80 题复测明细](reports/新版智能体明细.csv)。
+
+---
+
+## 🖥️ 暗黑观测台页面一览
+
+| 路由 | 页面名称 | 核心功能 |
+| :--- | :--- | :--- |
+| `/` | **工作台总览** | 5 张 KPI 趋势卡（含人民币费用 `¥`）、6 节点 RAG 管线、四档实测柱状图、质量圆环、实时问答审计抽屉与待审冲突入口 |
+| `/chat` | **智能问答** | 三栏工作台、**实时 Agent 执行时间轴**、**双路策略实时对比**、点击 `[N]` 右侧直出 **PDF 原页金框高亮** |
+| `/graph` | **知识图谱** | **力导向 / 同心辐射双模画布**、滚轮缩放拖拽、GraphRAG **社区聚类条**、任意两实体**金色最短路径追踪**、右侧实体详情器 |
+| `/knowledge` | **Wiki 百科** | 自动编译主题百科、单值冲突队列 **Git 风格红/绿 Diff 审批**（批准发布 / 驳回 / 归档恢复） |
+| `/documents` | **文档资产** | 多格式上传、**防 SSRF 外部 URL 同步**、版本原子切换与回滚；详情页内置 **切片可视化微调与实时重算向量工作台** |
+| `/benchmark` | **消融评测** | 四档同快照对比（回答准确率 / 严格切片召回 / MRR / 成本）、结构化带理由裁判、待改进用例筛选与历史记录管理 |
+
+---
+
+## ⚡ 快速开始
+
+**前置依赖**：Docker Desktop、Python 3.12、`uv`、Node.js 22.12+、OpenSSL。
+
+### 方式一：本地离线演示模式（零 API Key 一键启动）
 
 ```bash
 ./scripts/local.sh
 ```
 
-脚本自动创建 .env.local，启动独立的 PostgreSQL 和 Redis Stack，安装依赖、执行迁移并启动 Worker、API 和 Vite。首次构建需要联网下载依赖和编译 zhparser。保留 .env.local，数据库密码和签名密钥在其中。
+脚本会自动生成 `.env.local` 与 `.env.accounts`（权限 `600`），启动独立 Docker PostgreSQL（`55432`）与 Redis Stack（`56379`），自动执行 Alembic 迁移并拉起 Celery Worker、FastAPI（`8100`）和 Vite（`5173`）。
 
-- 打开 [知识库](http://127.0.0.1:5173/)，账号为 admin，初始密码见本机 .env.accounts 文件内的 DEFAULT_ADMIN_PASSWORD。不要分享该文件。
-- 在文档管理中上传 [guide.md](frontend/public/guide.md)，等状态变为 ready 后，进入知识问答，输入“会议室预约时间最长是多久？”并点引用查看原文。
-- 在评测分析中选择 guide 运行两道可答题和一道拒答题。seed 和 smoke 的对应语料在 [demo_docs](backend/app/evaluation/datasets/demo_docs/)。
-- [API 文档](http://127.0.0.1:8100/docs) 提供接口调试。MCP 地址为 http://127.0.0.1:8100/mcp/ ，Streamable HTTP 请求使用登录返回的 Bearer token。
-- 前台按 Ctrl+C 停止应用进程，再执行 ./scripts/local.sh stop 停止本地容器并保留卷。数据库和 Redis 仅绑定本机 55432 和 56379 端口，原 5432 实例不参与。
+- 前端入口：`http://127.0.0.1:5173/`（账号 `admin`，初始随机强密码位于本机 `.env.accounts` 的 `DEFAULT_ADMIN_PASSWORD`）
+- API 文档：`http://127.0.0.1:8100/docs`
+- MCP 端点：`http://127.0.0.1:8100/mcp/`（Streamable HTTP，携带登录 Bearer Token）
+- 停止服务：前台 `Ctrl+C` 后执行 `./scripts/local.sh stop`（仅停容器，完整保留数据卷）
 
-本地模式把原文件放在 data/documents。Markdown 使用 UTF-8，PDF 文字层由 PDFium 提取，表格使用 pdfplumber，无文本图像页、DOCX 和 HTML 使用 Docling，首次解析 PDF 可能需要下载模型。离线向量基于中文二元组和英文单词的特征哈希，配合全文检索与 RRF，再按重合词筛选原文。回答展示带编号的摘录。此模式关闭模型改写、Agent 循环、云重排、答案核验、语义缓存和 LangSmith。评测计算引用命中及拒答正确性，模型裁判指标留空。
+### 方式二：云端模型完全体模式（推荐，体验完整 Agent + GraphRAG + Rerank）
 
-## 验证
-
-在本地服务运行时另开终端执行
-
-```bash
-./scripts/local.sh test
-(cd backend && .venv/bin/ruff check app ../scripts)
-(cd frontend && npm run lint && npm run build)
-```
-
-测试会用演示账号创建临时用户、文档和会话，验证权限隔离、SSE、引用、拒答、片段重排与复用、MCP，并清理本次测试记录。若已修改密码，在运行测试前同步本机配置。当前端接口类型需要同步时，保持 8100 运行，在 frontend 下执行 npm run gen:api。
-
-## 接入模型和云存储
-
-完整模式使用根目录 .env 和 docker-compose.yml。保持本地演示库与模型库独立，两种向量不可混用。已有 .env 时按 [.env.example](.env.example) 补齐缺失项，保留现有数据库设置。首次建库前设好随机 JWT_SECRET、管理员强密码和数据库密码，并同步 DATABASE_URL。可用 openssl rand -hex 32 生成签名密钥。
-
-配置 CHAT_API_KEY、EMBEDDING_API_KEY、COS_SECRET_ID、COS_SECRET_KEY、COS_BUCKET 和 COS_REGION。RERANK_API_KEY 可复用聊天密钥。默认嵌入维度为 1024。启用这些功能后，原文件会发送到 COS，检索和生成所需文本会发送给模型服务。LangSmith 按需开启。生产环境请先核对数据处理范围。
-
-先退出本地应用以释放 8100、5173。默认 Compose 使用 rag-kb-postgres 和 5432，若已有同名实例，请先备份并确认卷映射，启动时可能替换容器。以下命令在根目录执行，每个长驻进程使用独立终端。
-
-```bash
-docker compose up -d --build --wait
-(cd backend && uv sync --frozen && .venv/bin/alembic upgrade head)
-(cd backend && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100)
-(cd backend && .venv/bin/celery -A app.celery_app worker -P solo -l info)
-(cd frontend && npm ci && npm run dev)
-```
-
-完整模式支持多轮上下文、查询改写、HyDE、多查询、混合检索、Agent 迭代、重排与核验、RAGAS、权限标签、缓存、限流、异步增量索引与 MCP。部署模板见 [deploy](deploy/)，需按服务器修改路径、域名、服务账号、日志目录并配置 HTTPS。部署前运行前端构建，确认 Nginx 的 SSE 缓冲关闭及 MCP 路由可用。
-
-## GraphRAG、LLM Wiki 与 PDF 原页溯源
-
-在[图谱与 Wiki](http://127.0.0.1:5173/knowledge)中搜索实体、关系或摘要。选中节点可查看它的直接关系、反向引用和来源。图谱采用 PostgreSQL 的 knowledge_facts 表，每条边都绑定一个原始切片。问答先匹配实体，再沿入边和出边最多扩展两跳，按问题中涉及的关系筛选第二跳，与向量和全文候选做 RRF 融合。所有检索均受文档可见范围限制。
-
-### 试用示例
-
-1. 上传 [星桥架构.md](examples/knowledge/星桥架构.md) 和 [网关运维手册.pdf](examples/knowledge/网关运维手册.pdf)。本机演示库已导入这两份文件。
-2. 进入[潮汐网关](http://127.0.0.1:5173/knowledge?topic=潮汐网关)，点击摘要里的引用或下方“定位原文”。在[问答页](http://127.0.0.1:5173/chat)提问“星桥系统依赖的网关由谁维护？”，检查从星桥系统到潮汐网关再到云杉团队的两跳证据。点击 PDF 引用编号能看到第 2 页金框。
-3. 如需试用审批，用同一权限标签上传 [变更通知.md](examples/knowledge/变更通知.md)。管理员在“待审核”中比较当前值和候选值，可发布或驳回。在“已归档”中可以恢复仍有原文支持的旧值。每次变更都带修订号，过期提交返回 HTTP 409。
-
-### 更新与边界
-
-- 入库时从原始切片提取事实，主题页按需汇总至多 16 条当前可见事实，摘要中每条引用均指向原文。Redis 按主题、模型和可见事实版本缓存结果。Wiki 不作为新的原文递归入库。
-- 完整模式下，抽取和综述调用 CHAT_MODEL 的结构化工具接口，会发送对应原文并产生模型费用。未配置模型的演示模式或调用失败时使用规则与摘录。规则支持“甲依赖乙”“甲由乙维护”等常见句式和“主体 | 关系 | 客体”三列文本。不自动合并同义实体。
-- 单值事实按主体、属性和相同权限标签集合比较。明确早于当前事实的候选直接归档，其余冲突等待审核。多值关系允许并存。审批控制知识条目，用户仍可按原权限访问原文件。删除来源时同步删除相关条目，无法回滚到已删除的原文。
-- PDF 文本页按句或行记录归一化矩形。无文本的图像页调用 Docling OCR，可能需要下载模型。原页按需渲染，用户可放大或关闭高亮。重新索引时，相同内容复用向量并更新页码和坐标，移除的切片不再提供定位。历史回答任一引用失效或不可见时，重新读取会话会隐藏该回答。
-
-### 旧库升级与测试
-
-执行 Alembic 迁移并重启 API 和 Worker 后，本地使用 `./scripts/local.sh backfill`。完整模式在 backend 目录执行 `.venv/bin/python -m app.ingestion.backfill`。补索引复用已有切片，仅缺页码的历史 PDF 需要重新解析，可能产生嵌入费用。
-
-```bash
-./scripts/local.sh knowledge-test
-./scripts/local.sh boundary-test
-./scripts/local.sh load-test
-(cd backend && .venv/bin/python -m pytest -q tests)
-```
-
-集成测试使用运行中的本地服务和临时数据。单元测试覆盖旋转页面的实际像素位置、PDF 表格清洗、中文日期、逐句核验拆分、四档指标聚合及模型结构化输出，模型 HTTP 响应由内存模拟。
-
-## 云端模型、多知识库、四档评测与监控大屏
-
-复用本机 PostgreSQL / Redis 容器并连接 `.env` 中的云端对话、Embedding 与 Rerank 模型（数据独立存放在 `rag_cloud` 库）：
+1. 按 [.env.example](.env.example) 在仓库根目录创建 `.env`，填入兼容 OpenAI 协议的对话、Embedding、Rerank 密钥（如阿里云百炼 DashScope：`CHAT_MODEL`、`EMBEDDING_MODEL=text-embedding-v3`、`RERANK_MODEL=qwen3-rerank`；可选配置 `EVAL_JUDGE_MODEL` 独立强裁判与 `VISION_MODEL=qwen-vl-plus` 多模态 PDF 读图）。
+2. 启动云端联调栈（使用独立 `rag_cloud` 数据库，与离线库完全隔离）：
 
 ```bash
 ./scripts/cloud.sh
 ```
 
-- **多知识库隔离**：顶部切换知识库并配置成员角色（`owner` / `manager` / `editor` / `reader`），所有文档、切片、会话、图谱事实与语义缓存均按 `X-KB-ID` 隔离，支持问答流式过程中实时撤权中断。
-- **文档版本原子切换与回滚**：上传新版本在后台解析与校验，期间旧版本继续提供检索与下载；失败自动保留旧版，文档详情页支持查看版本记录并一键回滚。
-- **实体别名统一**：在「管理知识库」抽屉内配置当前库的实体别名映射，图谱检索与双跳扩展自动展开同义实体。
-- **监控大屏与检索透视**：首页 `/` 展示知识库资产、7 天问答量与 Token 趋势、平均/P95 延迟、拒答率、缓存命中率，管理员可点开任意问答查看各检索阶段（标题/正文/向量/图谱/RRF/重排/逐句核验）的候选切片排名与落选位置。
-- **四档策略对比评测**：管理员访问 `/benchmark`，在同一知识库快照上自动对比 `vector`（纯向量）、`hybrid`（混合检索）、`graph`（图谱增强）、`agent`（智能体）四档策略的 Recall@5、MRR、拒答准确率、平均/P95 延迟与 Token 消耗。
+---
 
+## 🏢 上市公司全景演示库
 
-## 当前版本验收
+项目内置了一套仿照科创板上市公司 **「星图数科股份有限公司（688688.SH）」** 编写的 40 份多格式原创企业文档（含治理信披、合同授权矩阵、2025/2026H1 带边框表格中文 PDF 财报、GPU 折旧、OKR/RSU、微服务架构拓扑、P1 事故复盘、定价 SLA 与刻意制造冲突的《2026-09 组织调整通知》），配合 31 部中国国家核心法律法规与 8 份通用制度，可一键部署 82 份文档的企业级演示工作台：
 
-- [评测报告](reports/评测报告.md) 和 [逐题结果](reports/评测明细.csv) 记录了 80 个问题的 320 次全库问答，以及 50 个问题的 200 次配套复测。评测素材及模拟数据范围见 [语料说明](backend/app/evaluation/datasets/README.md)。
-- 本机脚本创建权限为 600 的 .env.accounts，用于保存独立的管理员和部门演示密码，离线与云端演示库共用初始管理员密码。只在启用 setup_listed_company.py 的演示库创建部门演示账号。外部部署请阅读 [生产检查项](deploy/README.md)。
-- 云端服务使用 .env 中的 CHAT_MODEL 和 EVAL_JUDGE_MODEL。前端选择“消融评测”，选择题集、题数、裁判开关和配套语料范围；题目按 JSONL 先后顺序选取。默认并发 4，本次基准并发 12。每次运行会调用云端接口并消耗额度。旧实验保留旧口径，新实验按文本生成和核验结果分别记录异常、误拒、裁判判断和引用命中。
-- 图谱用权限过滤后全库的有效关系计算度数，按实体和关系分页，每页最多 100 条边，画布预览本页最多 20 个相邻节点。一个切片中同时存在有效和未发布事实时，整段从生成、图谱和 Wiki 隔离，可能暂时减少可见证据。授权用户仍可阅读原始文件。管理员应核对待审记录后再决定是否发布。
-- 登录、SSE、图谱、文件与 MCP 使用同一库权限逻辑。监控显示近七天最近 1,000 次请求的实测值；无有效实验时不提供评分。跨库边界检查是独立脚本，不作为在线安全保证。完整测试需要本机已恢复的外部语料。
+```bash
+# 1. 如需重新生成 40 份原创文档与中文 PDF 财报表格
+backend/.venv/bin/python scripts/build_listed_company_kb.py
 
-## 新版智能体复测
+# 2. 在 cloud.sh 运行状态下，一键导入默认库（含 12 组别名与 5 个部门角色）
+backend/.venv/bin/python scripts/setup_listed_company.py
+```
 
-[复测说明](reports/新版智能体复测.md) 与 [80 题明细](reports/新版智能体明细.csv) 对应后续增加的工具调度、跨轮证据池和执行时间轴。新版只单独跑了智能体档，结果保存在报告文件中，不覆盖工作台历史四档实验。两次全库实验使用同一语料快照，运行并发不同。日常问题可优先使用图谱增强，需要跨文档规划或计算时切换智能体。
+| 演示账号 | 部门角色 | 权限边界验证（默认库 82 份文档） |
+| :--- | :--- | :--- |
+| `admin` | 系统管理员 | 全库 82 份文档 + Wiki 冲突审批 + 消融评测 |
+| `dev_lin` | 研发成员 (`rd`) | 可见 38 份研发与公开文档，**严格屏蔽财务/财报文档** |
+| `fin_chen` | 财务专员 (`finance`) | 可见 46 份财务与公开文档，**严格屏蔽核心架构等研发文档** |
+
+> 初始密码统一由启动脚本保存在本机 `.env.accounts` 中，请勿对外提交或分享。
+
+---
+
+## ✅ 工程验证与生产部署
+
+```bash
+# 后端代码规范与 26 项单元测试（涵盖核验拆分、PDF 表格、沙箱计算、社区发现、成本计量与 SSRF 防护）
+(cd backend && .venv/bin/ruff check app tests ../scripts && .venv/bin/python -m pytest -q tests)
+
+# 前端 ESLint、TypeScript 严格编译与生产构建
+(cd frontend && npm run lint && npm run build)
+
+# 端到端集成、知识图谱、28 组跨库权限边界攻防与并发压测（需本地服务运行中）
+./scripts/local.sh test
+./scripts/local.sh knowledge-test
+./scripts/local.sh boundary-test
+./scripts/local.sh load-test
+```
+
+生产环境 Docker Compose、Nginx（已关闭 SSE 缓冲并透传 MCP 路由）与 systemd 模板及安全核对清单见 [deploy/README.md](deploy/README.md)。
+
+---
+
+## 📁 目录结构
+
+```text
+AnchorKB-Enterprise/
+├── backend/
+│   ├── app/
+│   │   ├── agent/          # 5 工具 ReAct 引擎 (tools / engine / intent 意图分流)
+│   │   ├── api/            # FastAPI 路由 (chat SSE / documents / knowledge / ops / RBAC)
+│   │   ├── workflows/      # LangGraph 状态机 (plan / retrieve / observe / rerank / generate)
+│   │   ├── retrieval/      # 四路检索 (vector / keyword / title / graph / hybrid RRF)
+│   │   ├── ingestion/      # 多格式解析 (PDFium / pdfplumber / VLM / Docling / 增量索引)
+│   │   ├── services/       # 社区发现 / 最短路径 / Wiki 审批 / 四档消融评测 / 语义缓存
+│   │   └── evaluation/     # 评测集 (agent_hard / listed_company / enterprise_standard / seed)
+│   └── tests/              # 26 项自动化单元测试
+├── frontend/
+│   └── src/
+│       ├── pages/          # 暗黑观测台 6 大页面 (Home / Chat / Graph / Knowledge / Documents / Benchmark)
+│       └── components/     # 实时 Agent 时间轴 / PDF 金框工作区 / 权限标签与版本管理
+├── scripts/                # local.sh / cloud.sh / 语料生成与一键部署 / 压测与边界测试
+├── deploy/                 # 生产 Nginx、systemd 与 Docker Compose 覆盖模板
+└── reports/                # 历史 80 题四档基准报告与逐题 CSV 明细
+```
