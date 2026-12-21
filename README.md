@@ -210,3 +210,7 @@ AnchorKB-Enterprise/
 ├── deploy/                 # 生产 Nginx、systemd 与 Docker Compose 覆盖模板
 └── reports/                # 历史 80 题四档基准报告与逐题 CSV 明细
 ```
+
+### 同口径错例诊断
+
+[80 题优化前后对照与回归分析](reports/问答错例与优化复测.md) 分开记录历史基线、针对性优化轮次和后续版本。运行 `./scripts/cloud.sh replay-agent --baseline-judge --concurrency 8` 可使用历史裁判提示词。该操作会调用计费接口，结果保存到本机 data/replays，独立于工作台的四档实验。
