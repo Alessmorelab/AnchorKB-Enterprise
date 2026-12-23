@@ -22,6 +22,7 @@ function toAuthUser(payload: LoginResponse | MeResponse): AuthUser {
     permissionTags: payload.permission_tags ?? [],
     isAdmin: payload.is_admin,
     roleNames: user.roles?.map((r) => r.name) ?? [],
+    mustChangePassword: user.must_change_password ?? false,
   }
 }
 

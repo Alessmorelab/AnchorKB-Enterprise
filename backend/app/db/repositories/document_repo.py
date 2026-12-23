@@ -13,6 +13,17 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.scope import base_id
 from app.db.models import Document, DocumentStatus
 from app.db.repositories.chunk_repo import _permission_where
+from app.ingestion.filetype import MIME_BY_SUFFIX
+
+_FORMAT_MIME_TYPES: dict[str, tuple[str, ...]] = {
+    "pdf": ("application/pdf",),
+    "docx": (MIME_BY_SUFFIX[".docx"],),
+    "xlsx": (MIME_BY_SUFFIX[".xlsx"], MIME_BY_SUFFIX[".csv"]),
+    "pptx": (MIME_BY_SUFFIX[".pptx"],),
+    "txt": (MIME_BY_SUFFIX[".txt"],),
+    "md": ("text/markdown", "text/x-markdown"),
+    "html": ("text/html", "application/xhtml+xml"),
+}
 
 
 class DocumentRepository:
@@ -64,30 +75,49 @@ class DocumentRepository:
         page_size: int,
         *,
         status: DocumentStatus | None = None,
+        name_query: str | None = None,
+        file_format: str | None = None,
         permission_tags: list[str] | None = None,
     ) -> tuple[list[Document], int]:
-        """文档列表分页。
+        """文档列表分页。搜索与筛选都在分页前完成，total 为筛选后的总数。
 
         permission_tags：None / 含 "*" 不限；其他按 documents.permission_tags 可见性过滤。
         """
-        offset = (page - 1) * page_size
-        items_stmt = (
-            select(Document)
-            .order_by(Document.created_at.desc())
-            .offset(offset)
-            .limit(page_size)
-        )
-        count_stmt = select(func.count()).select_from(Document)
+        conditions: list[ColumnElement[bool]] = []
         if status is not None:
-            items_stmt = items_stmt.where(Document.status == status)
-            count_stmt = count_stmt.where(Document.status == status)
+            conditions.append(Document.status == status)
+        if name_query and name_query.strip():
+            conditions.append(
+                Document.name.icontains(name_query.strip(), autoescape=True)
+            )
+        if file_format is not None:
+            conditions.append(Document.mime_type.in_(_FORMAT_MIME_TYPES[file_format]))
         perm_where: ColumnElement[bool] | None = _permission_where(permission_tags)
         if perm_where is not None:
-            items_stmt = items_stmt.where(perm_where)
-            count_stmt = count_stmt.where(perm_where)
+            conditions.append(perm_where)
+        # 批量导入时 created_at 可能相同，补 id 保证翻页不重不漏
+        items_stmt = (
+            select(Document)
+            .where(*conditions)
+            .order_by(Document.created_at.desc(), Document.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        count_stmt = select(func.count()).select_from(Document).where(*conditions)
         items = (await self.session.execute(items_stmt)).scalars().all()
         total = (await self.session.execute(count_stmt)).scalar_one()
         return list(items), int(total)
+
+    async def count_by_status(
+        self, *, permission_tags: list[str] | None = None
+    ) -> dict[str, int]:
+        stmt = select(Document.status, func.count()).group_by(Document.status)
+        perm_where = _permission_where(permission_tags)
+        if perm_where is not None:
+            stmt = stmt.where(perm_where)
+        return {
+            status: int(n) for status, n in (await self.session.execute(stmt)).all()
+        }
 
     async def delete(self, document: Document) -> None:
         """删除文档。chunks 走 ORM 级联删除（Document.chunks 配了 delete-orphan）。"""

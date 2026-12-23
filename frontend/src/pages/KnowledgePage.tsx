@@ -4,17 +4,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
-  Card,
-  Empty,
   Input,
   Pagination,
   Popconfirm,
   Segmented,
   Skeleton,
   Space,
-  Tag,
 } from 'antd'
-import { ApartmentOutlined, ArrowRightOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons'
+import { ReloadOutlined } from '@ant-design/icons'
 import { getWiki, listFacts, reviewFact } from '@/client/sdk.gen'
 import type { Decision, FactRead } from '@/client/types.gen'
 import { EvidenceButton } from '@/components/Evidence'
@@ -46,9 +43,7 @@ function Network({
   return (
     <div className="kb-map">
       <div className="kb-caption">
-        <span>
-          <ApartmentOutlined /> 关系图谱 · 点击节点展开
-        </span>
+        <span>相关实体，点击可打开词条</span>
         {edges.length > 6 && (
           <Button size="small" onClick={() => setStart(start + 6 >= edges.length ? 0 : start + 6)}>
             换一组
@@ -66,7 +61,7 @@ function Network({
             markerHeight="7"
             orient="auto-start-reverse"
           >
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="#488ba2" />
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--obs-border-strong)" />
           </marker>
         </defs>
         {shown.map((f, i) => {
@@ -83,8 +78,8 @@ function Network({
               <path
                 d={`M${dx} 147 C ${dx + side * 55} 147 ${end - side * 55} ${y} ${end} ${y}`}
                 fill="none"
-                stroke="#488ba2"
-                strokeWidth="1.8"
+                stroke="var(--obs-border-strong)"
+                strokeWidth="1.4"
                 markerEnd={forward ? 'url(#arrow)' : undefined}
                 markerStart={!forward ? 'url(#arrow)' : undefined}
               />
@@ -94,7 +89,7 @@ function Network({
                 textAnchor="middle"
                 fill="var(--obs-muted)"
                 fontSize="12.5"
-                stroke="var(--obs-bg)"
+                stroke="var(--obs-surface)"
                 strokeWidth={4}
                 paintOrder="stroke"
               >
@@ -112,7 +107,7 @@ function Network({
                 }}
               >
                 <title>{name}</title>
-                <rect x={x - 83} y={y - 23} width="166" height="46" rx="12" fill="var(--obs-surface)" stroke="#3b82f6" />
+                <rect x={x - 83} y={y - 23} width="166" height="46" rx="14" fill="var(--obs-surface-2)" />
                 <text x={x} y={y + 5} fill="var(--obs-text-strong)" fontSize="14.5" textAnchor="middle">
                   {short(name)}
                 </text>
@@ -120,8 +115,8 @@ function Network({
             </g>
           )
         })}
-        <rect x="295" y="120" width="170" height="54" rx="14" fill="#143d63" />
-        <text x="380" y="153" fill="white" fontSize="16" textAnchor="middle" fontWeight="600">
+        <rect x="295" y="120" width="170" height="54" rx="16" fill="var(--obs-accent-fill)" />
+        <text x="380" y="153" fill="var(--obs-on-accent)" fontSize="16" textAnchor="middle" fontWeight="600">
           {short(topic)}
         </text>
       </svg>
@@ -138,10 +133,10 @@ function Article({ topic, signature }: { topic: string; signature: string }) {
   })
   if (query.isLoading) return <Skeleton active paragraph={{ rows: 1 }} />
   const page = query.data
-  if (!page) return <Alert type="warning" message="暂时无法编写综述，可继续查看下方事实及原文。" />
+  if (!page) return <Alert type="warning" title="暂时写不出综述，可以先看下面的内容和原文。" />
   return (
     <section className="kb-article">
-      <div className="kb-caption">{page.method === 'llm' ? '模型综述' : '原文摘要'}</div>
+      <div className="kb-caption">{page.method === 'llm' ? '由模型根据原文写成' : '原文摘要'}</div>
       {page.paragraphs.map((para, i) => (
         <div key={i}>
           {para.text}
@@ -152,7 +147,8 @@ function Article({ topic, signature }: { topic: string; signature: string }) {
                 key={n}
                 documentId={anchor.document_id}
                 chunkId={anchor.chunk_id}
-                label={'[' + n + ']'}
+                label={String(n)}
+                className="obs-cite-pill"
               />
             ) : null
           })}
@@ -165,10 +161,9 @@ function Article({ topic, signature }: { topic: string; signature: string }) {
 function Source({ f }: { f: FactRead }) {
   return (
     <div className="kb-meta">
-      <FileTextOutlined />{' '}
       <span>
-        {f.name} · v{f.version}
-        {f.page ? ' · 第 ' + f.page + ' 页' : ''}
+        {f.name}，版本 {f.version}
+        {f.page ? `，第 ${f.page} 页` : ''}
       </span>
       <EvidenceButton documentId={f.document_id} chunkId={f.chunk_id} />
     </div>
@@ -195,23 +190,23 @@ function Review({ f }: { f: FactRead }) {
     onSettled: () => client.invalidateQueries({ queryKey: ['knowledge'] }),
   })
   return (
-    <Card
-      size="small"
-      title={f.subject + ' · ' + f.relation}
-      extra={<Tag>{f.tags.join(' / ') || '公开'}</Tag>}
-    >
+    <section className="kb-review">
+      <h2 className="obs-sec-title">
+        {f.subject}的{f.relation}
+      </h2>
+      <p className="obs-sec-note" style={{ margin: '2px 0 10px' }}>
+        {f.tags.length ? `仅 ${f.tags.join('、')} 可见` : '全员可见'}
+      </p>
       <div className="obs-diff">
-        {old?.map((v, idx) => (
+        {old?.map((v) => (
           <div key={v.id} className="obs-diff-del">
-            <div>
-              - [{idx + 1}] {f.subject} · {f.relation}: {v.target}
-            </div>
+            <div>现在：{v.target}</div>
             <Source f={v} />
           </div>
         ))}
         <div className="obs-diff-add">
           <div>
-            + [新提案] {f.subject} · {f.relation}: <strong>{f.target}</strong> {f.effective}
+            改为：<strong>{f.target}</strong> {f.effective}
           </div>
           <Source f={f} />
         </div>
@@ -222,26 +217,29 @@ function Review({ f }: { f: FactRead }) {
           onConfirm={() => mutation.mutate(f.state === 'pending' ? 'accept' : 'restore')}
         >
           <Button type="primary" disabled={!current.isSuccess} loading={mutation.isPending}>
-            {f.state === 'pending' ? '批准发布' : '恢复此版本'}
+            {f.state === 'pending' ? '采用新内容' : '恢复此版本'}
           </Button>
         </Popconfirm>
         {f.state === 'pending' && (
           <Button onClick={() => mutation.mutate('reject')} disabled={mutation.isPending}>
-            驳回
+            保留现有内容
           </Button>
         )}
-        <span className="kb-muted">修订 {f.revision}</span>
       </Space>
-      {mutation.isError && <Alert type="warning" message="审核未成功，请核对最新版本。" />}
-      <details>
+      {mutation.isError && (
+        <Alert type="warning" title="没有成功，内容可能已被他人修改，请刷新后再审核。" />
+      )}
+      <details className="obs-disclosure">
         <summary>操作记录</summary>
-        {f.history.map((h) => (
-          <p key={h.at}>
-            {new Date(h.at).toLocaleString()} {h.actor} {labels[h.state]}
-          </p>
-        ))}
+        <div className="obs-disclosure-body">
+          {f.history.map((h) => (
+            <div key={h.at}>
+              {new Date(h.at).toLocaleString('zh-CN')}，{h.actor}，{labels[h.state]}
+            </div>
+          ))}
+        </div>
       </details>
-    </Card>
+    </section>
   )
 }
 
@@ -278,22 +276,27 @@ export function KnowledgePage() {
   const topics = topic ? [topic, ...neighbors] : subjects
   return (
     <div className="kb">
-      <div className="kb-head">
-        <div>
-          <h1>Wiki 百科</h1>
-          <div className="kb-muted">
-            自动编译实体词条、来源溯源与红绿 Diff 冲突审批 · {result.data?.total ?? 0} 条{labels[state]}事实
-          </div>
+      <div className="obs-page-head">
+        <div className="obs-page-title">
+          <h1>词条</h1>
+          <span>
+            从文档自动整理的词条，每条都附原文。{labels[state]} {result.data?.total ?? 0} 条。
+          </span>
         </div>
         <Space wrap>
           {admin && (
             <Segmented
               value={state}
-              options={['active', 'pending', 'archived'].map((value) => ({ value, label: labels[value] }))}
+              options={['active', 'pending', 'archived'].map((value) => ({
+                value,
+                label: labels[value],
+              }))}
               onChange={(value) => setParams({ state: value })}
             />
           )}
-          <Button aria-label="刷新" icon={<ReloadOutlined />} onClick={() => result.refetch()} />
+          <Button icon={<ReloadOutlined />} onClick={() => result.refetch()}>
+            刷新
+          </Button>
         </Space>
       </div>
       <div className="kb-tools">
@@ -315,19 +318,15 @@ export function KnowledgePage() {
       {result.isLoading ? (
         <Skeleton active />
       ) : result.isError ? (
-        <Alert type="error" message="知识加载失败，请刷新。" />
+        <Alert type="error" title="加载失败，请刷新重试。" />
       ) : !items.length ? (
-        <Card>
-          <Empty
-            description={
-              state === 'active'
-                ? '暂无匹配的知识，试试其他关键词或上传文档'
-                : '暂无' + labels[state] + '条目'
-            }
-          />
-        </Card>
+        <div className="obs-empty">
+          {state === 'active'
+            ? '没有找到相关词条。换个关键词，或先上传文档。'
+            : `没有${labels[state]}的内容。`}
+        </div>
       ) : state !== 'active' ? (
-        <div className="kb-reviews">
+        <div>
           {items.map((f) => (
             <Review key={f.id} f={f} />
           ))}
@@ -335,7 +334,7 @@ export function KnowledgePage() {
       ) : (
         <div className="kb-grid">
           <div className="kb-index">
-            <div className="kb-caption">{topic ? '当前主题与关联实体' : '主题目录'}</div>
+            <div className="kb-caption">{topic ? '这个词条和相关词条' : '全部词条'}</div>
             {topics.map((t) => (
               <button key={t} title={t} className={focus === t ? 'chosen' : ''} onClick={() => select(t)}>
                 {t}
@@ -343,10 +342,10 @@ export function KnowledgePage() {
             ))}
           </div>
           <div className="kb-page">
-            <div className="kb-caption">
-              WIKI / {new Set(rows.map((f) => f.document_id)).size} 份来源文档
-            </div>
             <h2>{focus}</h2>
+            <p className="obs-sec-note">
+              来自 {new Set(rows.map((f) => f.document_id)).size} 份文档
+            </p>
             <Article
               topic={focus}
               signature={rows.map((f) => f.id + ':' + f.revision + ':' + f.version).join()}
@@ -354,22 +353,21 @@ export function KnowledgePage() {
             <Network key={focus + rows.map((f) => f.id).join()} topic={focus} rows={rows} select={select} />
             {rows.map((f) => (
               <article key={f.id}>
-                <Space wrap>
-                  <Tag color={f.subject === focus ? 'blue' : 'cyan'}>
-                    {f.subject === focus ? f.relation : '反向引用'}
-                  </Tag>
-                  {f.relation !== '摘录' && (
+                {f.relation !== '摘录' && (
+                  <div>
+                    <span className="obs-relation-name">
+                      {f.subject === focus ? `${f.relation} → ` : `被提到：${f.relation} ← `}
+                    </span>
                     <button
-                      className="kb-link"
+                      type="button"
+                      className="obs-link"
                       onClick={() => select(f.subject === focus ? f.target : f.subject)}
                     >
-                      {f.subject === focus ? f.target : f.subject} <ArrowRightOutlined />
+                      {f.subject === focus ? f.target : f.subject}
                     </button>
-                  )}
-                  <span className="kb-muted">
-                    {f.method === 'llm' ? '模型编写' : '规则提取'} {f.effective}
-                  </span>
-                </Space>
+                    {f.effective && <span className="obs-relation-name"> {f.effective}</span>}
+                  </div>
+                )}
                 <p>{f.summary}</p>
                 <Source f={f} />
               </article>

@@ -2,13 +2,14 @@
 
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.api.deps import DbSession
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import system_status
 from app.storage.cos_client import get_cos_client
 
 logger = get_logger(__name__)
@@ -30,6 +31,20 @@ async def health() -> HealthStatus:
     return HealthStatus(status="ok")
 
 
+@router.get(
+    "/ready",
+    response_model=HealthStatus,
+    operation_id="healthReady",
+    responses={503: {"model": HealthStatus}},
+)
+async def health_ready(session: DbSession, response: Response) -> HealthStatus:
+    """供负载均衡判断能否转发请求：数据库与 Redis 都可用才算就绪。"""
+    if await system_status.ready(session):
+        return HealthStatus(status="ok")
+    response.status_code = 503
+    return HealthStatus(status="error", detail="依赖服务不可用")
+
+
 @router.get("/db", response_model=HealthStatus, operation_id="healthDb")
 async def health_db(session: DbSession) -> HealthStatus:
     """跑一句 SELECT 1 验证 DB 连通性。"""
@@ -37,9 +52,9 @@ async def health_db(session: DbSession) -> HealthStatus:
         result = await session.execute(text("SELECT 1"))
         result.scalar_one()
         return HealthStatus(status="ok")
-    except Exception as exc:
+    except Exception:
         logger.exception("db health check failed")
-        return HealthStatus(status="error", detail=str(exc))
+        return HealthStatus(status="error", detail="数据库连接失败")
 
 
 @router.get("/cos", response_model=HealthStatus, operation_id="healthCos")
@@ -50,8 +65,8 @@ async def health_cos() -> HealthStatus:
 
     try:
         ok = await get_cos_client().ping()
-    except Exception as exc:
+    except Exception:
         logger.exception("cos health check failed")
-        return HealthStatus(status="error", detail=str(exc))
+        return HealthStatus(status="error", detail="对象存储连接失败")
 
     return HealthStatus(status="ok") if ok else HealthStatus(status="error", detail="head_bucket 失败")

@@ -124,6 +124,8 @@ def setup_roles_and_members(client: httpx.Client) -> None:
                 json={
                     "username": username,
                     "password": pwd,
+                    # 演示账号的密码保存在本机 .env.accounts，直接可用
+                    "must_change_password": False,
                     "display_name": display,
                     "role_ids": role_ids,
                 },

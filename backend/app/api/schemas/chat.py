@@ -62,6 +62,21 @@ class ConversationCreate(BaseModel):
     title: str = Field("新对话", min_length=1, max_length=256)
 
 
+class ConversationRename(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+
+
+FeedbackReason = Literal["wrong", "incomplete", "source", "refused", "other"]
+
+
+class FeedbackSubmit(BaseModel):
+    """rating 为 null 表示撤回评价。"""
+
+    rating: Literal["up", "down"] | None
+    reason: FeedbackReason | None = None
+    comment: str | None = Field(default=None, max_length=500)
+
+
 class ConversationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -186,14 +201,17 @@ class MessageRead(BaseModel):
     trace_url: str | None = None
     # 语义缓存：True 表示本条 assistant 消息来自缓存命中（跳过了图和 LLM）
     cache_hit: bool = False
+    # 当前用户对这条回答的评价
+    feedback: Literal["up", "down"] | None = None
 
     @classmethod
-    def from_orm(cls, message) -> "MessageRead":  # type: ignore[no-untyped-def]
+    def from_orm(cls, message, feedback=None) -> "MessageRead":  # type: ignore[no-untyped-def]
         is_assistant = message.role == "assistant"
         trace_id = _parse_trace_id(message.extra_metadata) if is_assistant else None
         return cls(
             id=message.id,
             role=message.role,
+            feedback=feedback,
             content=message.content,
             created_at=message.created_at,
             citations=[CitationRead.from_orm(c) for c in message.citations]

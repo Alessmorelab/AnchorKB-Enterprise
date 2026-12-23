@@ -1,31 +1,28 @@
-/**
- * 会话历史侧栏：展示按 updated_at 倒序的会话列表，支持切换 / 删除 / 新建。
- *
- * 设计要点：
- * - 上层（ChatPage）传入 currentId / onSelect / onDelete / onCreate，组件本身只
- *   负责拉数据 + 渲染 + 触发回调；这样切换时取消正在进行的 SSE 等副作用全部留在 ChatPage
- * - 删除动作用 antd Popconfirm 二次确认，避免误删历史
- * - 新建对话按钮放在侧栏顶部，符合主流 ChatGPT 风格
- */
-
-import { Button, List, Popconfirm, Spin, Tooltip, Typography, message } from 'antd'
-import { DeleteOutlined, MessageOutlined, PlusOutlined } from '@ant-design/icons'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { App, Button, Dropdown, Input, Skeleton } from 'antd'
+import {
+  CloseOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  EllipsisOutlined,
+  FormOutlined,
+  SearchOutlined,
+} from '@ant-design/icons'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { conversationsQueryKey } from '@/api/queryKeys'
-import { deleteConversation, listConversations } from '@/client/sdk.gen'
+import { groupByDay } from '@/chat/groupByDay'
+import { deleteConversation, listConversations, renameConversation } from '@/client/sdk.gen'
 import type { ConversationListItem } from '@/client/types.gen'
-
-const { Text } = Typography
 
 interface ConversationSidebarProps {
   currentId: string | null
   onSelect: (id: string) => void
   /** 当前会话被删时回调，让 ChatPage 重置当前 id 并清空 pending */
   onDeleted: (deletedId: string) => void
-  /** 新建对话；ChatPage 内部已有 createMutation，这里只触发，避免双重 mutation */
   onCreateNew: () => void
-  /** 新建按钮 loading；与 ChatPage 的 createMutation.isPending 联动 */
   isCreating?: boolean
+  /** 仅窄屏显示：历史对话全屏打开时用它返回 */
+  onClose: () => void
 }
 
 export function ConversationSidebar({
@@ -34,169 +31,195 @@ export function ConversationSidebar({
   onDeleted,
   onCreateNew,
   isCreating,
+  onClose,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
+  const { message, modal } = App.useApp()
+  const [search, setSearch] = useState('')
+  const [keyword, setKeyword] = useState('')
 
-  const conversationsQuery = useQuery({
-    queryKey: conversationsQueryKey,
-    queryFn: async () => {
-      // 拉一页足够；侧栏不做无限滚动，超过 100 条的场景留到后续章节
-      const res = await listConversations({ query: { page: 1, page_size: 100 } })
-      return res.data!
-    },
+  useEffect(() => {
+    const timer = setTimeout(() => setKeyword(search.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  const query = useQuery({
+    queryKey: [...conversationsQueryKey, keyword],
+    placeholderData: keepPreviousData,
+    queryFn: async () =>
+      (await listConversations({ query: { page: 1, page_size: 100, q: keyword || undefined } }))
+        .data!,
   })
 
+  const refresh = () => queryClient.invalidateQueries({ queryKey: conversationsQueryKey })
+
   const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await deleteConversation({ path: { conversation_id: id } })
-      return id
-    },
-    onSuccess: async (id) => {
-      message.success('已删除会话')
-      await queryClient.invalidateQueries({ queryKey: conversationsQueryKey })
+    mutationFn: (id: string) => deleteConversation({ path: { conversation_id: id } }),
+    onSuccess: async (_, id) => {
+      message.success('已删除')
+      await refresh()
       if (id === currentId) onDeleted(id)
     },
   })
 
-  const items = conversationsQuery.data?.items ?? []
+  const renameMutation = useMutation({
+    mutationFn: ({ id, title }: { id: string; title: string }) =>
+      renameConversation({ path: { conversation_id: id }, body: { title } }),
+    onSuccess: refresh,
+  })
+
+  const groups = useMemo(() => {
+    // 没有提过问的对话不列出，正在使用的除外
+    const items = (query.data?.items ?? []).filter((c) => c.message_count > 0 || c.id === currentId)
+    return groupByDay(items, (c) => c.updated_at)
+  }, [query.data, currentId])
+
+  const askDelete = (item: ConversationListItem) =>
+    modal.confirm({
+      title: '删除这个对话？',
+      content: '其中的消息和引用会一并删除，无法恢复。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      onOk: () => deleteMutation.mutateAsync(item.id),
+    })
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ padding: 12, borderBottom: '1px solid var(--obs-border)' }}>
+    <>
+      <div className="obs-threads-head">
+        <Input
+          allowClear
+          variant="filled"
+          prefix={<SearchOutlined />}
+          placeholder="搜索对话"
+          aria-label="搜索对话"
+          maxLength={100}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
         <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          block
+          type="text"
+          icon={<FormOutlined />}
+          aria-label="新建对话"
+          title="新建对话"
           onClick={onCreateNew}
           loading={isCreating}
-        >
-          新建对话
-        </Button>
+        />
+        <Button
+          type="text"
+          className="obs-only-narrow"
+          icon={<CloseOutlined />}
+          aria-label="返回对话"
+          onClick={onClose}
+        />
       </div>
-
-      <div style={{ flex: 1, overflowY: 'auto' }}>
-        {conversationsQuery.isLoading ? (
-          <div style={{ textAlign: 'center', padding: 24 }}>
-            <Spin />
+      <div className="obs-threads-list">
+        {query.isLoading ? (
+          <Skeleton active title={false} paragraph={{ rows: 4 }} style={{ padding: 10 }} />
+        ) : groups.length === 0 ? (
+          <div className="obs-empty" style={{ padding: 10 }}>
+            {keyword ? '没有找到相关对话' : '还没有对话'}
           </div>
-        ) : items.length === 0 ? (
-          <Text
-            type="secondary"
-            style={{ display: 'block', textAlign: 'center', padding: 24 }}
-          >
-            暂无会话，点上方"新建对话"开始
-          </Text>
         ) : (
-          <List
-            size="small"
-            dataSource={items}
-            renderItem={(item) => (
-              <ConversationItem
-                item={item}
-                isActive={item.id === currentId}
-                isDeleting={
-                  deleteMutation.isPending && deleteMutation.variables === item.id
-                }
-                onSelect={() => onSelect(item.id)}
-                onDelete={() => deleteMutation.mutate(item.id)}
-              />
-            )}
-          />
+          groups.map(([label, items]) => (
+            <section key={label}>
+              <div className="obs-threads-day">{label}</div>
+              {items.map((item) => (
+                <Thread
+                  key={item.id}
+                  item={item}
+                  active={item.id === currentId}
+                  onSelect={() => onSelect(item.id)}
+                  onRename={(title) => renameMutation.mutate({ id: item.id, title })}
+                  onDelete={() => askDelete(item)}
+                />
+              ))}
+            </section>
+          ))
         )}
       </div>
+    </>
+  )
+}
+
+function Thread({
+  item,
+  active,
+  onSelect,
+  onRename,
+  onDelete,
+}: {
+  item: ConversationListItem
+  active: boolean
+  onSelect: () => void
+  onRename: (title: string) => void
+  onDelete: () => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+
+  function save() {
+    const title = draft?.trim()
+    setDraft(null)
+    if (title && title !== item.title) onRename(title)
+  }
+
+  if (draft !== null) {
+    return (
+      <Input
+        autoFocus
+        aria-label="对话名称"
+        maxLength={100}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={save}
+        onPressEnter={(e) => {
+          if (!e.nativeEvent.isComposing) save()
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setDraft(null)
+        }}
+      />
+    )
+  }
+
+  return (
+    <div className={`obs-thread ${active ? 'active' : ''}`}>
+      <button
+        type="button"
+        className="obs-thread-open"
+        aria-current={active || undefined}
+        title={item.title}
+        onClick={onSelect}
+      >
+        <div className="obs-thread-title">{item.title}</div>
+      </button>
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          items: [
+            {
+              key: 'rename',
+              icon: <EditOutlined />,
+              label: '重命名',
+              onClick: () => setDraft(item.title),
+            },
+            {
+              key: 'delete',
+              icon: <DeleteOutlined />,
+              label: '删除',
+              danger: true,
+              onClick: onDelete,
+            },
+          ],
+        }}
+      >
+        <Button
+          type="text"
+          size="small"
+          aria-label={`更多操作：${item.title}`}
+          icon={<EllipsisOutlined />}
+        />
+      </Dropdown>
     </div>
   )
-}
-
-interface ConversationItemProps {
-  item: ConversationListItem
-  isActive: boolean
-  isDeleting: boolean
-  onSelect: () => void
-  onDelete: () => void
-}
-
-function ConversationItem({
-  item,
-  isActive,
-  isDeleting,
-  onSelect,
-  onDelete,
-}: ConversationItemProps) {
-  return (
-    <List.Item
-      style={{
-        cursor: 'pointer',
-        background: isActive ? 'var(--obs-emerald-soft)' : 'transparent',
-        padding: '8px 10px',
-        borderRadius: 8,
-        margin: '3px 8px',
-        border: isActive ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid transparent',
-      }}
-      onClick={onSelect}
-      actions={[
-        <Popconfirm
-          key="del"
-          title="删除该会话？"
-          description="将一并删除会话内的所有消息和引用，无法恢复。"
-          okText="删除"
-          okButtonProps={{ danger: true }}
-          cancelText="取消"
-          onConfirm={(e) => {
-            e?.stopPropagation()
-            onDelete()
-          }}
-          onCancel={(e) => e?.stopPropagation()}
-        >
-          <Tooltip title="删除会话">
-            <Button
-              type="text"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              loading={isDeleting}
-              onClick={(e) => e.stopPropagation()}
-            />
-          </Tooltip>
-        </Popconfirm>,
-      ]}
-    >
-      <List.Item.Meta
-        avatar={<MessageOutlined style={{ color: isActive ? 'var(--obs-emerald)' : 'var(--obs-muted)' }} />}
-        title={
-          <Text
-            ellipsis={{ tooltip: item.title }}
-            style={{
-              fontSize: 13,
-              fontWeight: isActive ? 600 : 400,
-              color: isActive ? 'var(--obs-emerald)' : 'var(--obs-text-strong)',
-            }}
-          >
-            {item.title}
-          </Text>
-        }
-        description={
-          <Text type="secondary" style={{ fontSize: 11 }}>
-            {item.message_count} 条 · {formatRelativeTime(item.updated_at)}
-          </Text>
-        }
-      />
-    </List.Item>
-  )
-}
-
-/** 把 ISO 时间格式化成"X 分钟前 / X 小时前 / YYYY-MM-DD"。
- * 侧栏空间紧凑，不展示完整 datetime；超过 7 天降级到日期。
- */
-function formatRelativeTime(iso: string): string {
-  const date = new Date(iso)
-  const diffMs = Date.now() - date.getTime()
-  const minute = 60 * 1000
-  const hour = 60 * minute
-  const day = 24 * hour
-  if (diffMs < minute) return '刚刚'
-  if (diffMs < hour) return `${Math.floor(diffMs / minute)} 分钟前`
-  if (diffMs < day) return `${Math.floor(diffMs / hour)} 小时前`
-  if (diffMs < 7 * day) return `${Math.floor(diffMs / day)} 天前`
-  return date.toISOString().slice(0, 10)
 }

@@ -71,7 +71,12 @@ def run():
             stack,
             admin,
             "users",
-            json=dict(username=key, password=password, display_name="测试"),
+            json=dict(
+                username=key,
+                password=password,
+                display_name="测试",
+                must_change_password=False,
+            ),
         )
         reader = login(stack, key, password)
         assert reader.get("users").status_code == 403

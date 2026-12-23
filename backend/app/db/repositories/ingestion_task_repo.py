@@ -6,7 +6,7 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import IngestionTask, IngestionTaskStatus, IngestionTaskType
@@ -45,12 +45,50 @@ class IngestionTaskRepository:
         )
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
-    async def mark_running(self, task_id: UUID) -> None:
-        task = await self.session.get(IngestionTask, task_id)
-        if task is None:
-            return
-        task.status = IngestionTaskStatus.RUNNING
-        task.started_at = datetime.now(timezone.utc)
+    async def latest_by_documents(
+        self, document_ids: list[UUID]
+    ) -> dict[UUID, IngestionTask]:
+        """列表页一次取齐各文档的最近任务。"""
+        if not document_ids:
+            return {}
+        rows = await self.session.scalars(
+            select(IngestionTask)
+            .where(IngestionTask.document_id.in_(document_ids))
+            .distinct(IngestionTask.document_id)
+            .order_by(IngestionTask.document_id, IngestionTask.created_at.desc())
+        )
+        return {task.document_id: task for task in rows}
+
+    async def claim(self, task_id: UUID) -> bool:
+        """Worker 领取任务。仅 pending 可领取，已回收或重复投递的任务返回 False。"""
+        now = datetime.now(timezone.utc)
+        claimed = await self.session.scalar(
+            update(IngestionTask)
+            .where(
+                IngestionTask.id == task_id,
+                IngestionTask.status == IngestionTaskStatus.PENDING,
+            )
+            .values(
+                status=IngestionTaskStatus.RUNNING, started_at=now, heartbeat_at=now
+            )
+            .returning(IngestionTask.id)
+        )
+        return claimed is not None
+
+    async def heartbeat(self, task_id: UUID) -> None:
+        await self.session.execute(
+            update(IngestionTask)
+            .where(
+                IngestionTask.id == task_id,
+                IngestionTask.status == IngestionTaskStatus.RUNNING,
+            )
+            .values(heartbeat_at=datetime.now(timezone.utc))
+        )
+
+    async def lock_running(self, task_id: UUID) -> bool:
+        """锁定任务并确认仍由当前 Worker 持有。调用前须先锁定所属文档。"""
+        task = await self.session.get(IngestionTask, task_id, with_for_update=True)
+        return task is not None and task.status == IngestionTaskStatus.RUNNING
 
     async def mark_success(self, task_id: UUID) -> None:
         task = await self.session.get(IngestionTask, task_id)

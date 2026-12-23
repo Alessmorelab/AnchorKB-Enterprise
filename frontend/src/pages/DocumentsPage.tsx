@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Button,
@@ -9,36 +9,22 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Tooltip,
   Upload,
   message,
 } from 'antd'
 import type { TableProps, UploadProps, UploadFile } from 'antd'
-import {
-  DeleteOutlined,
-  GlobalOutlined,
-  InboxOutlined,
-  ReloadOutlined,
-  RedoOutlined,
-} from '@ant-design/icons'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  deleteDocument,
-  listDocuments,
-  retryDocument,
-  uploadDocument,
-} from '@/client/sdk.gen'
+import { InboxOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { deleteDocument, listDocuments, retryDocument, uploadDocument } from '@/client/sdk.gen'
 import type { DocumentRead } from '@/client/types.gen'
+import { DocStatus } from '@/components/DocStatus'
 import { PermissionTagsField } from '@/components/PermissionTagsField'
-import {
-  getStatusColor,
-  getStatusLabel,
-  isTerminalStatus,
-} from '@/utils/documentStatus'
+import { StatRow } from '@/components/StatRow'
+import { ACCEPTED, SUPPORTED_LABEL } from '@/utils/documentFile'
+import { isTerminalStatus } from '@/utils/documentStatus'
+import { formatSize } from '@/utils/format'
 import { api, useLibraries } from '@/api/workspace'
-
-const ACCEPTED = '.pdf,.docx,.md,.markdown,.html,.htm'
 
 type StatusFilter = DocumentRead['status'] | 'all'
 
@@ -47,8 +33,8 @@ const STATUS_OPTIONS: { label: string; value: StatusFilter }[] = [
   { label: '上传中', value: 'uploading' },
   { label: '解析中', value: 'parsing' },
   { label: '索引中', value: 'indexing' },
-  { label: '已就绪', value: 'ready' },
-  { label: '失败', value: 'failed' },
+  { label: '可检索', value: 'ready' },
+  { label: '处理失败', value: 'failed' },
 ]
 
 // 与后端 DocumentService._DELETABLE_STATUSES 同步
@@ -58,11 +44,38 @@ const DELETABLE_STATUSES: ReadonlySet<DocumentRead['status']> = new Set([
   'uploading',
 ])
 
-function formatSize(size: number): string {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / 1024 / 1024).toFixed(2)} MB`
+type FormatFilter = 'all' | 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'txt' | 'md' | 'html'
+
+const FORMAT_OPTIONS: { value: FormatFilter; label: string }[] = [
+  { value: 'all', label: '全部类型' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'docx', label: 'Word' },
+  { value: 'xlsx', label: '表格' },
+  { value: 'pptx', label: 'PPT' },
+  { value: 'txt', label: '纯文本' },
+  { value: 'md', label: 'Markdown' },
+  { value: 'html', label: '网页' },
+]
+
+const FILE_TYPES: Record<string, string> = {
+  pdf: 'PDF',
+  docx: 'Word',
+  xlsx: 'Excel',
+  csv: 'CSV',
+  pptx: 'PPT',
+  txt: '纯文本',
+  md: 'Markdown',
+  markdown: 'Markdown',
+  html: '网页',
+  htm: '网页',
 }
+
+function fileType(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() ?? ''
+  return FILE_TYPES[ext] ?? ext.toUpperCase()
+}
+
+const MAX_FILES = 20
 
 interface UploadFormValues {
   files: UploadFile[]
@@ -73,21 +86,34 @@ export function DocumentsPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [formatFilter, setFormatFilter] = useState<'all' | 'pdf' | 'md' | 'docx' | 'html'>('all')
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>('all')
   const [searchText, setSearchText] = useState('')
+  const [keyword, setKeyword] = useState('')
   const [uploadOpen, setUploadOpen] = useState(false)
   const [urlImportOpen, setUrlImportOpen] = useState(false)
   const queryClient = useQueryClient()
-  const {edits:isAdmin,manages}=useLibraries()
+  const { edits: isAdmin, manages } = useLibraries()
+
+  // 停止输入后再查询，并回到第一页
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setKeyword(searchText.trim())
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchText])
 
   const listQuery = useQuery({
-    queryKey: ['documents', page, pageSize, statusFilter],
+    queryKey: ['documents', page, pageSize, statusFilter, formatFilter, keyword],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const res = await listDocuments({
         query: {
           page,
           page_size: pageSize,
           status: statusFilter === 'all' ? undefined : statusFilter,
+          format: formatFilter === 'all' ? undefined : formatFilter,
+          q: keyword || undefined,
         },
       })
       return res.data!
@@ -95,13 +121,16 @@ export function DocumentsPage() {
     refetchInterval: (query) => {
       const data = query.state.data
       if (!data) return false
-      const hasInflight = data.items.some((d) => !isTerminalStatus(d.status)||['pending','running'].includes(d.latest_task?.status??''))
+      const hasInflight = data.items.some(
+        (d) =>
+          !isTerminalStatus(d.status) ||
+          ['pending', 'running'].includes(d.latest_task?.status ?? ''),
+      )
       return hasInflight ? 3000 : false
     },
   })
 
-  const invalidateList = () =>
-    queryClient.invalidateQueries({ queryKey: ['documents'] })
+  const invalidateList = () => queryClient.invalidateQueries({ queryKey: ['documents'] })
 
   const uploadMutation = useMutation({
     mutationFn: async ({ file, tags }: { file: File; tags: string[] }) => {
@@ -113,11 +142,28 @@ export function DocumentsPage() {
       })
       return res.data!
     },
-    onSuccess: (doc) => {
-      message.success(`${doc.name} 已提交，后台处理中`)
-      invalidateList()
-    },
   })
+
+  // 逐个上传，某一份失败不影响其余文件；失败原因由请求拦截器提示
+  const uploadAll = async (files: File[], tags: string[]) => {
+    let added = 0
+    const existing: string[] = []
+    for (const file of files) {
+      try {
+        const doc = await uploadMutation.mutateAsync({ file, tags })
+        // 内容相同的文件会返回已有的文档
+        if (doc.status === 'uploading') added += 1
+        else existing.push(doc.name)
+      } catch {
+        continue
+      }
+      void invalidateList()
+    }
+    if (added) message.success(`${added} 份文档已上传，正在处理`)
+    if (existing.length) {
+      message.info(`内容与已有文档相同，没有重复上传：${existing.join('、')}`, 6)
+    }
+  }
 
   const retryMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -145,77 +191,67 @@ export function DocumentsPage() {
     mutationFn: (payload: { url: string; filename?: string; permission_tags: string[] }) =>
       api<DocumentRead>('documents/import-url', 'POST', payload),
     onSuccess: (doc) => {
-      message.success(`外部文档「${doc.name}」已抓取并提交编译`)
+      message.success(`外部文档「${doc.name}」已导入，正在处理`)
       setUrlImportOpen(false)
       invalidateList()
     },
-    onError: (err) => message.error((err as Error).message || '抓取外部文档失败'),
+    onError: (err) => message.error((err as Error).message || '导入失败'),
   })
 
   const columns: TableProps<DocumentRead>['columns'] = [
     {
       title: '文档名',
       dataIndex: 'name',
-      width: 280,
+      width: 260,
       ellipsis: true,
       render: (name: string, record) => <Link to={`/documents/${record.id}`}>{name}</Link>,
     },
     {
       title: '类型',
-      dataIndex: 'mime_type',
-      width: 220,
-      ellipsis: true,
+      dataIndex: 'name',
+      key: 'type',
+      width: 100,
+      render: fileType,
     },
     {
       title: '大小',
       dataIndex: 'size',
-      width: 110,
+      width: 90,
       render: formatSize,
     },
     {
-      title: '权限标签',
+      title: '谁能看到',
       dataIndex: 'permission_tags',
-      width: 200,
+      width: 130,
       render: (tags: string[]) =>
-        tags.length === 0 ? (
-          <Tag>公开</Tag>
-        ) : (
-          <Space size={4} wrap>
-            {tags.map((t) => (
-              <Tag color={t === '*' ? 'gold' : 'blue'} key={t}>
-                {t}
-              </Tag>
-            ))}
-          </Space>
-        ),
+        tags.length === 0 ? <span className="obs-sec-note">全员</span> : tags.join('、'),
     },
     {
       title: '状态',
       dataIndex: 'status',
       width: 110,
-      render: (status: DocumentRead['status']) => (
-        <Tag color={getStatusColor(status)}>{getStatusLabel(status)}</Tag>
-      ),
+      render: (status: DocumentRead['status']) => <DocStatus status={status} />,
     },
     {
       title: '版本',
       dataIndex: 'version',
-      width: 80,
-      render: (version: number) => <Tag color="purple">v{version}</Tag>,
+      width: 64,
     },
     {
       title: '上传时间',
       dataIndex: 'created_at',
-      width: 200,
-      render: (value: string) => new Date(value).toLocaleString('zh-CN'),
+      width: 190,
+      render: (value: string) =>
+        new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }),
     },
   ]
 
   if (isAdmin) {
     columns.push({
-      title: '操作',
+      title: '',
       key: 'actions',
-      width: 180,
+      width: 120,
+      align: 'right',
       render: (_, record) => {
         const canDelete = DELETABLE_STATUSES.has(record.status)
         const canRetry = record.status === 'failed'
@@ -225,67 +261,54 @@ export function DocumentsPage() {
               <Button
                 type="link"
                 size="small"
-                icon={<RedoOutlined />}
                 loading={retryMutation.isPending && retryMutation.variables === record.id}
                 onClick={() => retryMutation.mutate(record.id)}
               >
                 重试
               </Button>
             ) : null}
-            {manages&&<Tooltip title={canDelete ? '' : '文档处理中，无法删除'}>
-              <Popconfirm
-                title="确认删除该文档？"
-                description="将同时删除文档内容、所有切片以及云端原文件，无法恢复。"
-                okText="删除"
-                okButtonProps={{ danger: true }}
-                cancelText="取消"
-                disabled={!canDelete}
-                onConfirm={() => deleteMutation.mutate(record.id)}
-              >
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
+            {manages && (
+              <Tooltip title={canDelete ? '' : '文档处理中，无法删除'}>
+                <Popconfirm
+                  title="确认删除该文档？"
+                  description="文档内容、所有片段和原文件会一并删除，无法恢复。"
+                  okText="删除"
+                  okButtonProps={{ danger: true }}
+                  cancelText="取消"
                   disabled={!canDelete}
-                  loading={
-                    deleteMutation.isPending && deleteMutation.variables === record.id
-                  }
+                  onConfirm={() => deleteMutation.mutate(record.id)}
                 >
-                  删除
-                </Button>
-              </Popconfirm>
-            </Tooltip>}
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    disabled={!canDelete}
+                    loading={deleteMutation.isPending && deleteMutation.variables === record.id}
+                  >
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Tooltip>
+            )}
           </Space>
         )
       },
     })
   }
 
-  const allItems = listQuery.data?.items ?? []
-  const filteredItems = allItems.filter((doc) => {
-    if (searchText.trim() && !doc.name.toLowerCase().includes(searchText.trim().toLowerCase())) {
-      return false
-    }
-    if (formatFilter === 'all') return true
-    const lower = doc.name.toLowerCase()
-    if (formatFilter === 'md') return lower.endsWith('.md') || lower.endsWith('.markdown')
-    if (formatFilter === 'html') return lower.endsWith('.html') || lower.endsWith('.htm')
-    return lower.endsWith('.' + formatFilter)
-  })
-  const readyCount = allItems.filter((d) => d.status === 'ready').length
-  const processingCount = allItems.filter((d) => !isTerminalStatus(d.status)).length
-  const failedCount = allItems.filter((d) => d.status === 'failed').length
+  const counts = listQuery.data?.status_counts ?? {}
+  const readyCount = counts.ready ?? 0
+  const failedCount = counts.failed ?? 0
+  const totalCount = Object.values(counts).reduce((sum, n) => sum + n, 0)
+  const processingCount = totalCount - readyCount - failedCount
 
   return (
     <div>
       <div className="obs-page-head">
         <div className="obs-page-title">
-          <h1>知识库文档</h1>
+          <h1>文档</h1>
           <span>
-            {isAdmin
-              ? '支持 PDF、DOCX、Markdown、HTML 多格式解析、版本原子切换与部门权限标签隔离'
-              : '展示当前有权限访问的文档列表'}
+            {isAdmin ? '更新文档时，旧版本在新版本就绪前仍可检索。' : '你有权查看的文档。'}
           </span>
         </div>
         <Space wrap>
@@ -293,112 +316,94 @@ export function DocumentsPage() {
             <>
               <Button
                 type="primary"
-                icon={<InboxOutlined />}
+                icon={<UploadOutlined />}
                 onClick={() => setUploadOpen(true)}
                 loading={uploadMutation.isPending}
               >
                 上传文档
               </Button>
-              <Button
-                icon={<GlobalOutlined />}
-                onClick={() => setUrlImportOpen(true)}
-                loading={importUrlMutation.isPending}
-              >
-                外部 URL 同步
+              <Button onClick={() => setUrlImportOpen(true)} loading={importUrlMutation.isPending}>
+                从网址导入
               </Button>
             </>
           ) : null}
           <Button
+            type="text"
+            aria-label="刷新"
             icon={<ReloadOutlined />}
             onClick={() => listQuery.refetch()}
             loading={listQuery.isFetching}
-          >
-            刷新状态
-          </Button>
-        </Space>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12, marginBottom: 14 }}>
-        {[
-          { label: '库内文档总数', value: listQuery.data?.total ?? 0, color: 'var(--obs-text-strong)' },
-          { label: '已编译就绪', value: readyCount, color: 'var(--obs-emerald)' },
-          { label: '排队 / 编译中', value: processingCount, color: '#60a5fa' },
-          { label: '解析 / 编译异常', value: failedCount, color: failedCount > 0 ? 'var(--obs-red)' : 'var(--obs-muted)' },
-        ].map((card) => (
-          <div key={card.label} className="obs-card" style={{ padding: '12px 16px' }}>
-            <div style={{ fontSize: 12, color: 'var(--obs-muted)' }}>{card.label}</div>
-            <div style={{ fontSize: 24, fontWeight: 700, color: card.color }}>{card.value}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="obs-card">
-        <Space style={{ marginBottom: 14, width: '100%', justifyContent: 'space-between' }} wrap>
-          <Space wrap>
-            <input
-              placeholder="搜索文档名称或后缀"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              style={{
-                background: 'var(--obs-surface-2)',
-                border: '1px solid var(--obs-border)',
-                color: 'var(--obs-text)',
-                borderRadius: 8,
-                padding: '5px 12px',
-                fontSize: 13,
-                width: 220,
-              }}
-            />
-            {(['all', 'pdf', 'md', 'docx', 'html'] as const).map((fmt) => (
-              <Button
-                key={fmt}
-                size="small"
-                type={formatFilter === fmt ? 'primary' : 'default'}
-                onClick={() => {
-                  setFormatFilter(fmt)
-                  setPage(1)
-                }}
-              >
-                {fmt === 'all' ? '全部格式' : fmt.toUpperCase()}
-              </Button>
-            ))}
-          </Space>
-          <Select<StatusFilter>
-            value={statusFilter}
-            onChange={(v) => {
-              setStatusFilter(v)
-              setPage(1)
-            }}
-            options={STATUS_OPTIONS}
-            style={{ width: 136 }}
           />
         </Space>
+      </div>
 
-        <Table<DocumentRead>
-          rowKey="id"
-          loading={listQuery.isLoading}
-          columns={columns}
-          dataSource={filteredItems}
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            current: page,
-            pageSize,
-            total: listQuery.data?.total ?? 0,
-            showSizeChanger: true,
-            onChange: (nextPage, nextSize) => {
-              setPage(nextPage)
-              setPageSize(nextSize)
-            },
+      <StatRow
+        items={[
+          { label: '全部文档', value: totalCount },
+          { label: '可检索', value: readyCount },
+          { label: '处理中', value: processingCount },
+          { label: '处理失败', value: failedCount, tone: failedCount > 0 ? 'bad' : undefined },
+        ]}
+      />
+
+      <div className="obs-toolbar">
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="搜索文档名"
+          aria-label="搜索文档"
+          maxLength={200}
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+          style={{ width: 240 }}
+        />
+        <Select<FormatFilter>
+          aria-label="按类型筛选"
+          value={formatFilter}
+          onChange={(value) => {
+            setFormatFilter(value)
+            setPage(1)
           }}
+          options={FORMAT_OPTIONS}
+          style={{ width: 130 }}
+        />
+        <Select<StatusFilter>
+          aria-label="按状态筛选"
+          value={statusFilter}
+          onChange={(v) => {
+            setStatusFilter(v)
+            setPage(1)
+          }}
+          options={STATUS_OPTIONS}
+          style={{ width: 130 }}
         />
       </div>
+
+      <Table<DocumentRead>
+        rowKey="id"
+        loading={listQuery.isLoading}
+        columns={columns}
+        dataSource={listQuery.data?.items ?? []}
+        scroll={{ x: 'max-content' }}
+        pagination={{
+          current: page,
+          pageSize,
+          total: listQuery.data?.total ?? 0,
+          showSizeChanger: true,
+          hideOnSinglePage: true,
+          onChange: (nextPage, nextSize) => {
+            setPage(nextPage)
+            setPageSize(nextSize)
+          },
+        }}
+      />
 
       {isAdmin ? (
         <>
           <UploadModal
             open={uploadOpen}
             onClose={() => setUploadOpen(false)}
-            onUpload={(file, tags) => uploadMutation.mutate({ file, tags })}
+            onUpload={uploadAll}
           />
           <ImportUrlModal
             open={urlImportOpen}
@@ -426,7 +431,7 @@ function ImportUrlModal({
   const [form] = Form.useForm<{ url: string; filename?: string; permission_tags?: string[] }>()
   return (
     <Modal
-      title="外部数据源 URL 同步（Markdown / HTML / PDF）"
+      title="从网址导入文档"
       open={open}
       onCancel={() => {
         form.resetFields()
@@ -449,23 +454,24 @@ function ImportUrlModal({
       >
         <Form.Item
           name="url"
-          label="文档链接（支持 GitHub Raw / 在线手册 / 公网 PDF）"
+          label="网址"
+          extra="支持公网上的 Markdown、网页和 PDF"
           rules={[
-            { required: true, message: '请输入外部文档 URL' },
-            { type: 'url', message: '请输入合法的 http/https 链接' },
+            { required: true, message: '请输入网址' },
+            { type: 'url', message: '网址须以 http:// 或 https:// 开头' },
           ]}
         >
-          <Input placeholder="https://raw.githubusercontent.com/.../policy.md" />
+          <Input placeholder="https://example.com/policy.html" />
         </Form.Item>
-        <Form.Item name="filename" label="自定义文档名称（可选）">
-          <Input placeholder="留空将自动从链接推导文件名" />
+        <Form.Item name="filename" label="文档名（可选）">
+          <Input placeholder="留空则使用网址里的文件名" />
         </Form.Item>
         <Form.Item
           name="permission_tags"
-          label="权限标签"
-          extra="留空视为公开；填入后仅拥有匹配标签的角色可见"
+          label="谁能看到"
+          extra="留空则全员可见。填写标签后，只有带相同标签的角色能看到"
         >
-          <PermissionTagsField placeholder='例如：rd、legal、"public"' />
+          <PermissionTagsField placeholder="例如：人事、法务" />
         </Form.Item>
       </Form>
     </Modal>
@@ -479,62 +485,59 @@ function UploadModal({
 }: {
   open: boolean
   onClose: () => void
-  onUpload: (file: File, tags: string[]) => void
+  onUpload: (files: File[], tags: string[]) => Promise<void>
 }) {
   const [form] = Form.useForm<UploadFormValues>()
 
   const uploadProps: UploadProps = {
-    multiple: false,
+    multiple: true,
     accept: ACCEPTED,
-    maxCount: 1,
-    beforeUpload: () => false, // 用 form 控制提交
+    maxCount: MAX_FILES,
+    beforeUpload: () => false, // 点确定后再提交
   }
 
-  const handleOk = async () => {
-    try {
-      const values = await form.validateFields()
-      const file = values.files?.[0]?.originFileObj as File | undefined
-      if (!file) {
-        message.error('请先选择文件')
-        return
-      }
-      onUpload(file, values.permission_tags ?? [])
-      form.resetFields()
-      onClose()
-    } catch {
-      // form 自身的校验错误会高亮，不需要 message
-    }
+  const submit = ({ files, permission_tags }: UploadFormValues) => {
+    void onUpload(
+      files.map((f) => f.originFileObj as File),
+      permission_tags ?? [],
+    )
+    form.resetFields()
+    onClose()
   }
 
   return (
     <Modal
       title="上传文档"
       open={open}
+      okText="上传"
       onCancel={() => {
         form.resetFields()
         onClose()
       }}
-      onOk={handleOk}
+      onOk={() => form.submit()}
       destroyOnHidden
     >
-      <Form<UploadFormValues> form={form} layout="vertical">
+      <Form<UploadFormValues> form={form} layout="vertical" onFinish={submit}>
         <Form.Item
           name="files"
-          label="选择文件"
           valuePropName="fileList"
           getValueFromEvent={(e) => (Array.isArray(e) ? e : e?.fileList)}
           rules={[{ required: true, message: '请选择文件' }]}
         >
-          <Upload {...uploadProps}>
-            <Button icon={<InboxOutlined />}>点击选择文件</Button>
-          </Upload>
+          <Upload.Dragger {...uploadProps}>
+            <InboxOutlined style={{ fontSize: 34, color: 'var(--obs-accent)' }} />
+            <p style={{ margin: '10px 0 4px', fontSize: 15 }}>把文件拖到这里，或点击选择</p>
+            <p className="obs-sec-note" style={{ margin: '0 24px' }}>
+              {SUPPORTED_LABEL}，一次最多 {MAX_FILES} 份
+            </p>
+          </Upload.Dragger>
         </Form.Item>
         <Form.Item
           name="permission_tags"
-          label="权限标签"
-          extra="留空视为公开（所有登录用户可见）；填入后仅拥有匹配标签的角色可见"
+          label="谁能看到"
+          extra="留空则全员可见。填写标签后，只有带相同标签的角色能看到"
         >
-          <PermissionTagsField placeholder='例如：hr、sales、"public"' />
+          <PermissionTagsField placeholder="例如：人事、法务" />
         </Form.Item>
       </Form>
     </Modal>

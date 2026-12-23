@@ -21,6 +21,8 @@ class UserCreate(PasswordFields):
     password: str = Field(min_length=12, max_length=72)
     display_name: str = Field(min_length=1, max_length=128)
     role_ids: list[UUID] = Field(default_factory=list)
+    # 初始密码由管理员转告，默认要求首次登录后更换
+    must_change_password: bool = True
 
 
 class UserUpdate(PasswordFields):

@@ -30,6 +30,7 @@ from app.evaluation import (
 from app.evaluation.dataset import list_datasets
 from app.evaluation.ragas_runner import RagasMetrics, RagasSample, evaluate_batch
 from app.services.chat_service import ChatService, EvaluationAnswer
+from app.services.run_liveness import keep_alive
 
 logger = get_logger(__name__)
 
@@ -149,7 +150,13 @@ async def execute_evaluation_run(run_id: UUID) -> None:
     4. 算 Bad Case 归因 + 聚合指标，更新 run.status=completed
 
     任意阶段失败：run.status=failed + error_message，已写入的 items 保留。
+    执行进程中途退出时，由 run_liveness 标为失败。
     """
+    async with keep_alive(run_id):
+        await _execute_evaluation_run(run_id)
+
+
+async def _execute_evaluation_run(run_id: UUID) -> None:
     logger.info("evaluation run start: run_id=%s", run_id)
     try:
         async with AsyncSessionLocal() as session:

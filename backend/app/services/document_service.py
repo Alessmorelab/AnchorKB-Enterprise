@@ -11,14 +11,14 @@ import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import PurePath
 from uuid import UUID
 
 from fastapi import UploadFile
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.db.models import (
     Document,
@@ -26,6 +26,7 @@ from app.db.models import (
     DocumentStatus,
     IngestionTask,
     IngestionTaskType,
+    KnowledgeFact,
 )
 from app.db.repositories.chunk_repo import (
     ChunkStats,
@@ -33,49 +34,14 @@ from app.db.repositories.chunk_repo import (
 )
 from app.db.repositories.document_repo import DocumentRepository
 from app.db.repositories.ingestion_task_repo import IngestionTaskRepository
+from app.ingestion import embedder, filetype
+from app.ingestion.splitter import content_hash
 from app.ingestion.tasks import ingest_document_task, reindex_document_task
+from app.services import audit
+from app.services.semantic_cache_service import invalidate_semantic_cache
 from app.storage.file_service import FileService, get_file_service
 
 logger = get_logger(__name__)
-
-# 受支持的 MIME 类型。Docling 还支持其他格式，本章先收敛为常见四种以便课件演示
-_ACCEPTED_MIME_TYPES: dict[str, str] = {
-    "application/pdf": ".pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-    "text/markdown": ".md",
-    "text/x-markdown": ".md",
-    "text/html": ".html",
-    "application/xhtml+xml": ".html",
-}
-
-_ACCEPTED_SUFFIXES: dict[str, str] = {
-    ".pdf": "application/pdf",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".md": "text/markdown",
-    ".markdown": "text/markdown",
-    ".html": "text/html",
-    ".htm": "text/html",
-}
-
-
-def _resolve_mime_and_suffix(file: UploadFile) -> tuple[str, str]:
-    """根据 UploadFile 的 content_type 和扩展名共同判定。
-
-    浏览器上传 .md 时常给 application/octet-stream，所以扩展名优先级更高。
-    """
-    suffix = PurePath(file.filename or "").suffix.lower()
-    if suffix in _ACCEPTED_SUFFIXES:
-        return _ACCEPTED_SUFFIXES[suffix], suffix
-
-    mime = file.content_type or ""
-    if mime in _ACCEPTED_MIME_TYPES:
-        return mime, _ACCEPTED_MIME_TYPES[mime]
-
-    raise ValidationError(
-        f"不支持的文件类型：{file.filename}（{mime or '未知'}）。"
-        "当前仅支持 PDF、DOCX、Markdown、HTML"
-    )
-
 
 # 删除允许的状态：终态 + uploading（uploading 时后台任务还没真正写 chunks）
 _DELETABLE_STATUSES = frozenset(
@@ -121,14 +87,21 @@ class DocumentService:
         self.task_repo = IngestionTaskRepository(session)
         self.file_service = file_service or get_file_service()
 
+    def _log(self, action: str, doc: Document, **detail) -> None:
+        audit.record(
+            self.session, action, target_id=doc.id, target_name=doc.name, **detail
+        )
+
     async def upload(
         self,
         file: UploadFile,
         *,
         created_by: UUID | None = None,
         permission_tags: Sequence[str] | None = None,
+        viewer_tags: list[str] | None = None,
     ) -> Document:
-        mime_type, suffix = _resolve_mime_and_suffix(file)
+        """viewer_tags 为上传者的有效标签，None 表示不限。"""
+        mime_type, suffix = filetype.resolve(file.filename, file.content_type)
 
         content = await file.read()
         max_bytes = settings.upload_max_size_mb * 1024 * 1024
@@ -136,12 +109,20 @@ class DocumentService:
             raise ValidationError("上传文件为空")
         if len(content) > max_bytes:
             raise ValidationError(f"文件超过 {settings.upload_max_size_mb} MB 上限")
+        filetype.inspect(suffix, content)
 
         file_hash = hashlib.sha256(content).hexdigest()
 
         existing = await self.repo.get_by_hash(file_hash)
         if existing is not None:
-            # 命中幂等：直接复用现有记录，不重复入库
+            # 内容相同则复用现有记录。上传者看不到它时不能返回其名称和标签
+            visible = await self.repo.get_by_id(
+                existing.id, permission_tags=viewer_tags
+            )
+            if visible is None:
+                raise ConflictError(
+                    "内容相同的文件已经存在，但你没有查看权限，请联系管理员"
+                )
             logger.info("file_hash hit, reuse document: %s", existing.id)
             return existing
 
@@ -167,13 +148,25 @@ class DocumentService:
         )
         await self.repo.add(document)
         task = await self.task_repo.create(document.id, IngestionTaskType.INGEST)
+        self._log("document.upload", document, size=document.size)
         await self.session.commit()
         await self.session.refresh(document)
 
         # commit 之后 Celery worker 用独立 session 才能查到刚落库的 document / task
-        ingest_document_task.delay(str(document.id), str(task.id))
-
+        await self._enqueue_ingest(document, task)
         return document
+
+    async def _enqueue_ingest(self, doc: Document, task: IngestionTask) -> None:
+        """投递失败时立即转为失败状态，用户可直接重试，不必等待超时回收。"""
+        try:
+            ingest_document_task.delay(str(doc.id), str(task.id))
+        except Exception as exc:
+            logger.exception("ingest enqueue failed: document_id=%s", doc.id)
+            doc.status = DocumentStatus.FAILED
+            doc.error_message = "任务排队失败，请重试"
+            await self.task_repo.mark_failed(task.id, "排队失败")
+            await self.session.commit()
+            raise ValidationError("任务排队失败，请稍后在文档列表中重试") from exc
 
     async def get(
         self,
@@ -192,11 +185,23 @@ class DocumentService:
         page_size: int,
         *,
         status: DocumentStatus | None = None,
+        name_query: str | None = None,
+        file_format: str | None = None,
         permission_tags: list[str] | None = None,
     ) -> tuple[list[Document], int]:
         return await self.repo.list_paginated(
-            page, page_size, status=status, permission_tags=permission_tags
+            page,
+            page_size,
+            status=status,
+            name_query=name_query,
+            file_format=file_format,
+            permission_tags=permission_tags,
         )
+
+    async def count_by_status(
+        self, *, permission_tags: list[str] | None = None
+    ) -> dict[str, int]:
+        return await self.repo.count_by_status(permission_tags=permission_tags)
 
     async def delete(self, document_id: UUID) -> None:
         """删除文档。
@@ -212,6 +217,7 @@ class DocumentService:
             raise ValidationError("文档处理中，请等待完成或失败后再删除")
 
         object_key = doc.cos_object_key
+        self._log("document.delete", doc, version=doc.version)
         await self.repo.delete(doc)
         await self.session.commit()
 
@@ -232,10 +238,11 @@ class DocumentService:
         doc.status = DocumentStatus.UPLOADING
         doc.error_message = None
         task = await self.task_repo.create(doc.id, IngestionTaskType.INGEST)
+        self._log("document.retry", doc)
         await self.session.commit()
         await self.session.refresh(doc)
 
-        ingest_document_task.delay(str(doc.id), str(task.id))
+        await self._enqueue_ingest(doc, task)
         logger.info("document retry scheduled: id=%s", document_id)
         return doc
 
@@ -258,11 +265,9 @@ class DocumentService:
         if doc.status not in {DocumentStatus.READY, DocumentStatus.FAILED}:
             raise ValidationError("文档处理中，请等待完成或失败后再重新索引")
 
-        mime_type, suffix = _resolve_mime_and_suffix(file)
+        mime_type, suffix = filetype.resolve(file.filename, file.content_type)
         if mime_type != doc.mime_type:
-            raise ValidationError(
-                f"新版本文件类型必须与原文档一致（当前为 {doc.mime_type}）"
-            )
+            raise ValidationError("新版本的文件类型必须与原文档一致")
 
         content = await file.read()
         max_bytes = settings.upload_max_size_mb * 1024 * 1024
@@ -270,6 +275,7 @@ class DocumentService:
             raise ValidationError("上传文件为空")
         if len(content) > max_bytes:
             raise ValidationError(f"文件超过 {settings.upload_max_size_mb} MB 上限")
+        filetype.inspect(suffix, content)
 
         new_hash = hashlib.sha256(content).hexdigest()
         if new_hash == doc.file_hash:
@@ -304,6 +310,11 @@ class DocumentService:
             raise ValidationError("文档已变化，请刷新")
         task = await self.task_repo.create(doc.id, IngestionTaskType.REINDEX)
         doc.pending = {**payload, "task": str(task.id)}
+        restored = payload.get("version")
+        if restored:
+            self._log("document.restore", doc, version=restored)
+        else:
+            self._log("document.reindex", doc, file=payload["name"])
         await self.session.commit()
         await self.session.refresh(doc)
         try:
@@ -318,6 +329,11 @@ class DocumentService:
     async def get_latest_task(self, document_id: UUID) -> IngestionTask | None:
         return await self.task_repo.get_latest_by_document(document_id)
 
+    async def get_latest_tasks(
+        self, document_ids: list[UUID]
+    ) -> dict[UUID, IngestionTask]:
+        return await self.task_repo.latest_by_documents(document_ids)
+
     async def update_permission_tags(
         self, document_id: UUID, tags: Sequence[str]
     ) -> Document:
@@ -327,7 +343,14 @@ class DocumentService:
             raise NotFoundError("文档不存在")
         from app.services.knowledge import retag
 
+        before = list(doc.permission_tags)
         await retag(self.session, doc, _normalize_tags(tags))
+        self._log(
+            "document.tags",
+            doc,
+            before="、".join(before) or "全员",
+            after="、".join(doc.permission_tags) or "全员",
+        )
         await self.session.commit()
         await self.session.refresh(doc)
         return doc
@@ -384,3 +407,96 @@ class DocumentService:
         if chunk is None:
             raise NotFoundError("Chunk 不存在")
         return chunk
+
+    async def _lock_chunk(
+        self, doc: Document, chunk: DocumentChunk, *, version: int, chunk_hash: str
+    ) -> None:
+        """锁定文档后复核。重建或他人编辑已改动切片时拒绝覆盖。"""
+        from app.services.knowledge import lock
+
+        await lock(self.session)
+        await self.session.refresh(doc, with_for_update=True)
+        current = await self.chunk_repo.get_for_document(doc.id, chunk.id)
+        if current is not None:
+            await self.session.refresh(current)
+        if (
+            current is None
+            or doc.status != DocumentStatus.READY
+            or doc.pending
+            or doc.version != version
+            or current.chunk_hash != chunk_hash
+        ):
+            raise ConflictError("文档或切片已变化，请刷新后重试")
+
+    async def update_chunk(
+        self,
+        document_id: UUID,
+        chunk_id: UUID,
+        *,
+        content: str,
+        section_path: str | None = None,
+        permission_tags: list[str] | None = None,
+    ) -> DocumentChunk:
+        """编辑切片：正文、向量、指纹与图谱事实在同一事务内切换。
+
+        section_path 为 None 表示不修改，空串表示清空。
+        """
+        from app.services.knowledge import prepare_facts, save_facts
+
+        content = content.strip()
+        if not content:
+            raise ValidationError("切片内容不能为空")
+        doc = await self.get(document_id, permission_tags=permission_tags)
+        chunk = await self.get_chunk(
+            document_id, chunk_id, permission_tags=permission_tags
+        )
+        if doc.status != DocumentStatus.READY or doc.pending:
+            raise ConflictError("文档处理中，请等待完成后再编辑切片")
+        version, old_hash, name = doc.version, chunk.chunk_hash, doc.name
+        changed = content != chunk.content
+        # 模型调用较慢，先释放数据库连接，在锁外完成
+        await self.session.commit()
+        if changed:
+            [vector] = await embedder.get_embeddings().aembed_documents([content])
+            facts = await prepare_facts([(chunk_id, content)], name)
+
+        await self._lock_chunk(doc, chunk, version=version, chunk_hash=old_hash)
+        if section_path is not None:
+            chunk.section_path = section_path.strip() or None
+        if changed:
+            chunk.content = content
+            chunk.embedding = vector
+            chunk.chunk_hash = content_hash(content)
+            chunk.extra_metadata = {
+                **chunk.extra_metadata,
+                "chunk_hash": chunk.chunk_hash,
+            }
+            # 旧事实的依据已不存在，与新正文的事实一起替换，冲突照常进入审批
+            await self.session.execute(
+                delete(KnowledgeFact).where(KnowledgeFact.chunk_id == chunk_id)
+            )
+            await save_facts(self.session, doc, facts, {chunk_id})
+        self._log("chunk.update", doc, chunk=chunk.chunk_index + 1)
+        await self.session.commit()
+        await self.session.refresh(chunk)
+        await invalidate_semantic_cache()
+        return chunk
+
+    async def delete_chunk(
+        self,
+        document_id: UUID,
+        chunk_id: UUID,
+        *,
+        permission_tags: list[str] | None = None,
+    ) -> None:
+        doc = await self.get(document_id, permission_tags=permission_tags)
+        chunk = await self.get_chunk(
+            document_id, chunk_id, permission_tags=permission_tags
+        )
+        await self._lock_chunk(
+            doc, chunk, version=doc.version, chunk_hash=chunk.chunk_hash
+        )
+        self._log("chunk.delete", doc, chunk=chunk.chunk_index + 1)
+        await self.chunk_repo.delete_by_ids([chunk_id])
+        await self.session.commit()
+        await invalidate_semantic_cache()

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.scope import base_id, evaluation_docs
+from app.core.scope import base_id, evaluation_docs, search_docs
 from app.core.config import settings
 from app.db.models import Document, DocumentChunk, KnowledgeFact
 
@@ -29,6 +29,8 @@ def _permission_where(permission_tags: list[str] | None) -> ColumnElement[bool] 
     scope = Document.library_id == base_id.get()
     if evaluation_docs.get() is not None:
         scope = scope & Document.id.in_(evaluation_docs.get())
+    if search_docs.get() is not None:
+        scope = scope & Document.id.in_(search_docs.get())
     if permission_tags is None or WILDCARD_PERMISSION_TAG in permission_tags:
         return scope
     return scope & or_(
@@ -246,7 +248,7 @@ class DocumentChunkRepository:
         """
         from sqlalchemy import text
 
-        if permission_tags is not None:
+        if permission_tags is not None or search_docs.get() is not None:
             await self.session.execute(
                 text("SET LOCAL hnsw.iterative_scan = strict_order")
             )
@@ -294,6 +296,25 @@ class DocumentChunkRepository:
                 await valid_projections(self.session, permissions, missing)
             ) == len(missing)
         return await self.session.scalar(stmt) == len(ids)
+
+    async def quotes_current(
+        self, quotes: dict[UUID, str], permissions: list[str]
+    ) -> bool:
+        """引用的切片全部可见，且正文与引用时逐字一致。"""
+        stmt = (
+            select(DocumentChunk.id, DocumentChunk.content)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(
+                DocumentChunk.id.in_(quotes),
+                Document.status == "ready",
+                _published(),
+            )
+        )
+        condition = _permission_where(permissions)
+        if condition is not None:
+            stmt = stmt.where(condition)
+        rows = (await self.session.execute(stmt)).all()
+        return dict((cid, content) for cid, content in rows) == quotes
 
     async def count_visible(
         self,

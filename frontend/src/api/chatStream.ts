@@ -9,10 +9,12 @@
 
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import type { AgentStep, CitationRead, QueryRouteRead } from '@/client/types.gen'
-import { getAuthToken, useAuthStore } from '@/stores/authStore'
+import { authHeaders, checkSession } from '@/api/session'
+import { formatApiError } from '@/utils/errors'
 
 export interface ChatStartEvent {
   type: 'start'
+  userMessageId: string | null
   /** LangSmith trace_id；未启用观测时为 null */
   traceId: string | null
   /** LangSmith UI 跳转 URL；后端按 LANGSMITH_RUN_URL_PREFIX 拼好下发，未配置为 null */
@@ -35,6 +37,11 @@ export interface ChatAgentStepsEvent {
 export interface ChatCitationsEvent {
   type: 'citations'
   citations: CitationRead[]
+}
+/** 核验完成前的全文草稿，后一次覆盖前一次 */
+export interface ChatDraftEvent {
+  type: 'draft'
+  text: string
 }
 export interface ChatTokenEvent {
   type: 'token'
@@ -67,6 +74,7 @@ export type ChatStreamEvent =
   | ChatAgentStepEvent
   | ChatAgentStepsEvent
   | ChatCitationsEvent
+  | ChatDraftEvent
   | ChatTokenEvent
   | ChatVerifyResultEvent
   | ChatEndEvent
@@ -82,18 +90,20 @@ interface StreamChatParams {
 
 class FatalSseError extends Error {}
 
-/** 发起 SSE 问答请求；resolve 时代表流已正常结束。 */
+/**
+ * 发起 SSE 问答请求；resolve 时代表流已正常结束或被调用方中止。
+ * 连接在结束事件之前断开时抛错，否则页面会一直停在“生成中”。
+ */
 export async function streamChat({
   conversationId,
   question,mode,
   signal,
   onEvent,
 }: StreamChatParams): Promise<void> {
-  const token = getAuthToken()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json','X-KB-ID':sessionStorage.getItem('kb')||'1' }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
+  // 该库只监听之后的 abort 事件，已中止的 signal 仍会发出请求
+  if (signal?.aborted) return
+  const headers = { 'Content-Type': 'application/json', ...authHeaders() }
+  let finished = false
   await fetchEventSource(
     `/api/conversations/${conversationId}/chat`,
     {
@@ -104,20 +114,11 @@ export async function streamChat({
       // 默认会在 tab 切换到后台时关闭连接，问答场景不希望中断
       openWhenHidden: true,
       async onopen(response) {
-        // 401 时与全局 HTTP 拦截器对齐：清登录态 + 跳登录页
-        if (response.status === 401) {
-          useAuthStore.getState().logout()
-          if (window.location.pathname !== '/login') {
-            const back = window.location.pathname + window.location.search
-            window.location.replace(`/login?back=${encodeURIComponent(back)}`)
-          }
-          throw new FatalSseError('请先登录')
-        }
+        await checkSession(response)
         if (response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
           return
         }
-        const text = await response.text().catch(() => '')
-        throw new FatalSseError(text || `HTTP ${response.status}`)
+        throw new FatalSseError(await formatApiError(response))
       },
       onmessage(msg) {
         if (!msg.event) return
@@ -126,6 +127,7 @@ export async function streamChat({
           case 'message_start':
             onEvent({
               type: 'start',
+              userMessageId: data.user_message_id ?? null,
               traceId: data.trace_id ?? null,
               traceUrl: data.trace_url ?? null,
               cacheHit: Boolean(data.cache_hit),
@@ -145,6 +147,9 @@ export async function streamChat({
           case 'citations':
             onEvent({ type: 'citations', citations: data.citations ?? [] })
             break
+          case 'draft':
+            onEvent({ type: 'draft', text: data.text ?? '' })
+            break
           case 'token':
             onEvent({ type: 'token', delta: data.delta ?? '' })
             break
@@ -157,6 +162,7 @@ export async function streamChat({
             })
             break
           case 'message_end':
+            finished = true
             onEvent({
               type: 'end',
               message_id: data.message_id,
@@ -164,6 +170,7 @@ export async function streamChat({
             })
             break
           case 'error':
+            finished = true
             onEvent({ type: 'error', code: data.code ?? 'error', message: data.message ?? '请求失败' })
             break
         }
@@ -177,4 +184,7 @@ export async function streamChat({
       },
     },
   )
+  if (!finished && !signal?.aborted) {
+    throw new FatalSseError('连接中断，回答未完成，请重试')
+  }
 }

@@ -8,8 +8,26 @@
 """
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
+from app.core.config import settings
 from app.mcp_server.tools import register_tools
+
+
+def transport_security(hosts: list[str]) -> TransportSecuritySettings:
+    """保留 SDK 的 Host / Origin 校验（防 DNS 重绑定），只额外放行配置的域名。"""
+    names = ["127.0.0.1", "localhost", "[::1]", *hosts]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[f"{name}{port}" for name in names for port in ("", ":*")],
+        allowed_origins=[
+            f"{scheme}://{name}{port}"
+            for name in names
+            for scheme in ("http", "https")
+            for port in ("", ":*")
+        ],
+    )
+
 
 knowledge_mcp = FastMCP(
     name="rag-knowledge-base",
@@ -21,6 +39,7 @@ knowledge_mcp = FastMCP(
     stateless_http=True,
     json_response=True,
     streamable_http_path="/",
+    transport_security=transport_security(settings.mcp_allowed_host_list),
 )
 
 register_tools(knowledge_mcp)

@@ -2,11 +2,11 @@
  * 用户管理页（admin）：列表 + 新建 + 改密 / 改状态 / 改角色 + 删除。
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   App as AntdApp,
   Button,
-  Card,
+  Checkbox,
   Form,
   Input,
   Modal,
@@ -14,9 +14,8 @@ import {
   Select,
   Space,
   Table,
-  Tag,
 } from 'antd'
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import type { RoleRead, UserCreate, UserRead } from '@/client/types.gen'
 import {
   useAssignRolesMutation,
@@ -27,12 +26,14 @@ import {
 } from '@/api/users'
 import { useRoles } from '@/api/roles'
 import { useAuthStore } from '@/stores/authStore'
+import { formatTime } from '@/utils/format'
 
 interface CreateFormValues {
   username: string
   password: string
   display_name: string
   role_ids: string[]
+  must_change_password: boolean
 }
 
 interface EditFormValues {
@@ -47,7 +48,16 @@ export function UsersPage() {
   const currentUserId = useAuthStore((s) => s.user?.id)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const { data, isLoading } = useUsers(page, pageSize)
+  const [search, setSearch] = useState('')
+  const [keyword, setKeyword] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setKeyword(search.trim())
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
+  const { data, isLoading } = useUsers(page, pageSize, keyword)
   const { data: roles } = useRoles()
   const [createOpen, setCreateOpen] = useState(false)
   const [editTarget, setEditTarget] = useState<UserRead | null>(null)
@@ -58,48 +68,54 @@ export function UsersPage() {
     roles?.map((r: RoleRead) => ({ label: r.name, value: r.id })) ?? []
 
   const columns = [
-    { title: '用户名（账号）', dataIndex: 'username', key: 'username' },
-    { title: '昵称', dataIndex: 'display_name', key: 'display_name' },
+    { title: '用户名', dataIndex: 'username', key: 'username' },
+    { title: '姓名', dataIndex: 'display_name', key: 'display_name' },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      render: (s: string) =>
-        s === 'active' ? <Tag color="green">启用</Tag> : <Tag>已禁用</Tag>,
+      render: (s: string, record: UserRead) => (
+        <span
+          className={`obs-status ${s !== 'active' ? '' : record.must_change_password ? 'warn' : 'ok'}`}
+        >
+          {s !== 'active' ? '已停用' : record.must_change_password ? '待设置密码' : '启用'}
+        </span>
+      ),
     },
     {
       title: '角色',
       dataIndex: 'roles',
       key: 'roles',
-      render: (rs: RoleRead[]) => (
-        <Space size={4} wrap>
-          {rs.length === 0 ? (
-            <Tag>无</Tag>
-          ) : (
-            rs.map((r) => (
-              <Tag color={r.name === 'admin' ? 'gold' : 'blue'} key={r.id}>
-                {r.name}
-              </Tag>
-            ))
-          )}
-        </Space>
-      ),
+      render: (rs: RoleRead[]) =>
+        rs.length === 0 ? (
+          <span className="obs-sec-note">无</span>
+        ) : (
+          rs.map((r) => r.name).join('、')
+        ),
     },
     {
-      title: '操作',
+      title: '最近登录',
+      dataIndex: 'last_login_at',
+      key: 'last_login_at',
+      render: (v: string | null) => formatTime(v, '从未登录'),
+    },
+    {
+      title: '',
       key: 'actions',
-      width: 180,
+      width: 150,
+      align: 'right' as const,
       render: (_: unknown, record: UserRead) => (
         <Space>
           <Button
+            type="link"
             size="small"
-            icon={<EditOutlined />}
             onClick={() => setEditTarget(record)}
           >
             编辑
           </Button>
           <Popconfirm
             title="删除该用户？"
+            description="账号和 API 密钥会被删除，无法恢复。只是暂停使用时，请改为停用。"
             okType="danger"
             disabled={record.id === currentUserId}
             onConfirm={async () => {
@@ -112,9 +128,9 @@ export function UsersPage() {
             }}
           >
             <Button
+              type="link"
               size="small"
               danger
-              icon={<DeleteOutlined />}
               disabled={record.id === currentUserId}
             >
               删除
@@ -126,9 +142,12 @@ export function UsersPage() {
   ]
 
   return (
-    <Card
-      title="用户管理"
-      extra={
+    <div>
+      <div className="obs-page-head">
+        <div className="obs-page-title">
+          <h1>用户</h1>
+          <span>账号由管理员创建。角色决定用户能看到哪些带权限标签的文档。</span>
+        </div>
         <Button
           type="primary"
           icon={<PlusOutlined />}
@@ -136,18 +155,32 @@ export function UsersPage() {
         >
           新建用户
         </Button>
-      }
-    >
+      </div>
+      <div className="obs-toolbar">
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="搜索用户名或姓名"
+          aria-label="搜索用户"
+          maxLength={100}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ width: 240 }}
+        />
+      </div>
+
       <Table<UserRead>
         rowKey="id"
         loading={isLoading}
         columns={columns}
+        scroll={{ x: 'max-content' }}
         dataSource={data?.items ?? []}
         pagination={{
           current: page,
           pageSize,
           total: data?.total ?? 0,
           showSizeChanger: true,
+          hideOnSinglePage: true,
           onChange: (p, ps) => {
             setPage(p)
             setPageSize(ps)
@@ -165,7 +198,7 @@ export function UsersPage() {
         roleOptions={roleOptions}
         onClose={() => setEditTarget(null)}
       />
-    </Card>
+    </div>
   )
 }
 
@@ -189,6 +222,7 @@ function CreateUserModal({
         password: values.password,
         display_name: values.display_name,
         role_ids: values.role_ids,
+        must_change_password: values.must_change_password,
       }
       await mutation.mutateAsync(payload)
       message.success('已创建用户')
@@ -212,26 +246,29 @@ function CreateUserModal({
         form={form}
         layout="vertical"
         onFinish={onFinish}
-        initialValues={{ role_ids: [] }}
+        initialValues={{ role_ids: [], must_change_password: true }}
       >
         <Form.Item
           name="username"
-          label="用户名（账号）"
-          rules={[{ required: true, min: 2 }]}
+          label="用户名"
+          rules={[{ required: true, min: 2, message: '至少 2 个字符' }]}
         >
           <Input />
         </Form.Item>
         <Form.Item
           name="password"
           label="初始密码"
-          rules={[{ required: true, min: 12 }]}
+          rules={[{ required: true, min: 12, message: '至少 12 位' }]}
         >
-          <Input.Password />
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        <Form.Item name="must_change_password" valuePropName="checked">
+          <Checkbox>首次登录时必须换成自己的密码</Checkbox>
         </Form.Item>
         <Form.Item
           name="display_name"
-          label="昵称"
-          rules={[{ required: true }]}
+          label="姓名"
+          rules={[{ required: true, message: '请输入姓名' }]}
         >
           <Input />
         </Form.Item>
@@ -254,6 +291,7 @@ function EditUserModal({
 }) {
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm<EditFormValues>()
+  const isSelf = useAuthStore((s) => s.user?.id === target?.id)
   const updateMutation = useUpdateUserMutation(target?.id ?? '')
   const assignMutation = useAssignRolesMutation(target?.id ?? '')
 
@@ -288,7 +326,7 @@ function EditUserModal({
 
   return (
     <Modal
-      title={target ? `编辑用户 - ${target.username}` : '编辑用户'}
+      title={target ? `编辑 ${target.username}` : '编辑用户'}
       open={open}
       onCancel={() => {
         form.resetFields()
@@ -301,28 +339,32 @@ function EditUserModal({
       <Form<EditFormValues> form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item
           name="display_name"
-          label="昵称"
-          rules={[{ required: true }]}
+          label="姓名"
+          rules={[{ required: true, message: '请输入姓名' }]}
         >
           <Input />
         </Form.Item>
         <Form.Item name="status" label="状态">
           <Select
+            disabled={isSelf}
             options={[
               { label: '启用', value: 'active' },
-              { label: '禁用', value: 'disabled' },
+              { label: '停用', value: 'disabled' },
             ]}
           />
         </Form.Item>
-        <Form.Item
-          name="password"
-          label="重置密码（留空不修改）"
-          rules={[
-            { min: 12, message: '密码至少 12 位' },
-          ]}
-        >
-          <Input.Password placeholder="留空则不修改" />
-        </Form.Item>
+        {isSelf ? (
+          <p className="obs-sec-note">修改自己的密码请到左下角的账号页面。</p>
+        ) : (
+          <Form.Item
+            name="password"
+            label="重置密码"
+            extra="重置后，该用户的设备会全部退出，API 密钥失效，下次登录时须设置自己的密码"
+            rules={[{ min: 12, message: '至少 12 位' }]}
+          >
+            <Input.Password autoComplete="new-password" placeholder="留空则不修改" />
+          </Form.Item>
+        )}
         <Form.Item name="role_ids" label="角色">
           <Select mode="multiple" options={roleOptions} placeholder="可多选" />
         </Form.Item>

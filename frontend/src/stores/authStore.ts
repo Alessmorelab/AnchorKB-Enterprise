@@ -19,6 +19,7 @@ export interface AuthUser {
   permissionTags: string[]
   isAdmin: boolean
   roleNames: string[]
+  mustChangePassword: boolean
 }
 
 interface AuthState {
@@ -27,6 +28,9 @@ interface AuthState {
   ready: boolean // hydrate 完成后置 true
   setAuth: (token: string, user: AuthUser) => void
   setUser: (user: AuthUser) => void
+  /** 改密或退出其他设备后，旧令牌失效，换用服务端返回的新令牌 */
+  setToken: (token: string) => void
+  requirePasswordChange: () => void
   logout: () => void
   hasToken: () => boolean
   hydrate: () => void
@@ -58,7 +62,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ user })
   },
 
+  setToken: (token) => {
+    localStorage.setItem(TOKEN_KEY, token)
+    set({ token })
+  },
+
+  requirePasswordChange: () => {
+    const user = get().user
+    if (user && !user.mustChangePassword) get().setUser({ ...user, mustChangePassword: true })
+  },
+
   logout: () => {
+    // 下一个登录者不一定有当前知识库的权限
+    sessionStorage.removeItem('kb')
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(USER_KEY)
     set({ token: null, user: null })

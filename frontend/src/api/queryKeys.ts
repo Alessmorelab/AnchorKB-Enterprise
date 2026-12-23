@@ -16,6 +16,9 @@ export const evaluationItemsKey = (
 export const evaluationDatasetsKey = ['evaluation-datasets'] as const
 
 export const currentUserKey = ['auth', 'me'] as const
-export const usersListKey = (page: number, pageSize: number) =>
-  ['users', { page, pageSize }] as const
+export const usersListKey = (page: number, pageSize: number, q: string) =>
+  ['users', { page, pageSize, q }] as const
 export const rolesListKey = ['roles'] as const
+export const feedbackKey = ['feedback'] as const
+export const quotaKey = ['account', 'quota'] as const
+export const apiKeysKey = ['account', 'keys'] as const

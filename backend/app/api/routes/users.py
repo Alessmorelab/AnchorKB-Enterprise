@@ -30,9 +30,10 @@ async def list_users(
     session: DbSession,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    q: str | None = Query(None, max_length=100, description="按用户名或姓名搜索"),
 ) -> UserPage:
     service = UserService(session)
-    items, total = await service.list_users(page, page_size)
+    items, total = await service.list_users(page, page_size, query=q)
     return UserPage(
         items=[UserRead.model_validate(u) for u in items],
         total=total,
@@ -58,13 +59,14 @@ async def create_user(
         password=payload.password,
         display_name=payload.display_name,
         role_ids=payload.role_ids,
+        must_change_password=payload.must_change_password,
     )
     return UserRead.model_validate(user)
 
 
 @router.patch("/{user_id}", response_model=UserRead, operation_id="updateUser")
 async def update_user(
-    _: CurrentAdmin,
+    admin: CurrentAdmin,
     session: DbSession,
     user_id: UUID,
     payload: UserUpdate,
@@ -75,6 +77,8 @@ async def update_user(
             status = UserStatus(payload.status)
         except ValueError as exc:
             raise ValidationError("非法的用户状态") from exc
+    if admin.id == user_id and (status == UserStatus.DISABLED or payload.password):
+        raise ValidationError("不能停用自己，修改自己的密码请前往“账号”页")
     service = UserService(session)
     user = await service.update_user(
         user_id,

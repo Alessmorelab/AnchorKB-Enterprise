@@ -7,9 +7,9 @@ list_page / get / delete 都支持按 user_id 过滤。
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from app.core.scope import base_id
 from app.db.models import Conversation, Message, MessageRole, Document, DocumentChunk
@@ -143,6 +143,7 @@ class ConversationRepository:
         page_size: int,
         *,
         user_id: UUID | None = None,
+        query: str | None = None,
     ) -> tuple[list[tuple[Conversation, int]], int]:
         """按 updated_at 倒序分页，返回 (会话, 消息数) 列表 + 总数。
 
@@ -169,6 +170,21 @@ class ConversationRepository:
         if user_id is not None:
             stmt = stmt.where(Conversation.user_id == user_id)
             count_stmt = count_stmt.where(Conversation.user_id == user_id)
+        if query and (text := query.strip()):
+            # 只搜标题和自己的提问。回答可能含有权限已收回的内容，不能通过搜索探测
+            question = aliased(Message)
+            asked = (
+                select(question.id)
+                .where(
+                    question.conversation_id == Conversation.id,
+                    question.role == MessageRole.USER,
+                    question.content.icontains(text, autoescape=True),
+                )
+                .correlate(Conversation)
+                .exists()
+            )
+            match = or_(Conversation.title.icontains(text, autoescape=True), asked)
+            stmt, count_stmt = stmt.where(match), count_stmt.where(match)
 
         rows = (await self.session.execute(stmt)).all()
         items = [(row[0], int(row[1])) for row in rows]

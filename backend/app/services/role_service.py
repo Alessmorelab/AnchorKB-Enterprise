@@ -7,6 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.db.models import Role
 from app.db.repositories.role_repo import RoleRepository
+from app.services import audit
+from app.services.permission_service import (
+    ADMIN_ROLE_NAME,
+    WILDCARD_PERMISSION_TAG,
+)
 
 # 内置角色：不允许删除，避免误删 admin 导致无法登录
 PROTECTED_ROLE_NAMES = frozenset({"admin", "user"})
@@ -16,6 +21,11 @@ class RoleService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.repo = RoleRepository(session)
+
+    def _log(self, action: str, role: Role, **detail) -> None:
+        audit.record(
+            self.session, action, target_id=role.id, target_name=role.name, **detail
+        )
 
     async def list_roles(self) -> list[Role]:
         return await self.repo.list_all()
@@ -44,6 +54,7 @@ class RoleService:
             permission_tags=_normalize_tags(permission_tags),
         )
         await self.repo.add(role)
+        self._log("role.create", role, tags="、".join(role.permission_tags))
         await self.session.commit()
         return role
 
@@ -59,7 +70,17 @@ class RoleService:
         if description is not None:
             role.description = description.strip()
         if permission_tags is not None:
-            role.permission_tags = _normalize_tags(permission_tags)
+            tags = _normalize_tags(permission_tags)
+            if role.name == ADMIN_ROLE_NAME and WILDCARD_PERMISSION_TAG not in tags:
+                raise ValidationError("管理员角色必须能看到全部文档")
+            if tags != role.permission_tags:
+                self._log(
+                    "role.update",
+                    role,
+                    before="、".join(role.permission_tags),
+                    after="、".join(tags),
+                )
+            role.permission_tags = tags
         await self.session.commit()
         return role
 
@@ -67,6 +88,7 @@ class RoleService:
         role = await self.get_role(role_id)
         if role.name in PROTECTED_ROLE_NAMES:
             raise ValidationError(f"内置角色 {role.name} 不允许删除")
+        self._log("role.delete", role)
         await self.repo.delete(role)
         await self.session.commit()
 

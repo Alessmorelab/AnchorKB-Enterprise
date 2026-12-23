@@ -23,3 +23,21 @@ export const EvaluationDetailPage = lazy(() =>
 export const LoginPage = lazy(() => import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })))
 export const UsersPage = lazy(() => import('@/pages/UsersPage').then((m) => ({ default: m.UsersPage })))
 export const RolesPage = lazy(() => import('@/pages/RolesPage').then((m) => ({ default: m.RolesPage })))
+export const NewPasswordPage = lazy(() =>
+  import('@/pages/NewPasswordPage').then((m) => ({ default: m.NewPasswordPage })),
+)
+export const AccountPage = lazy(() =>
+  import('@/pages/AccountPage').then((m) => ({ default: m.AccountPage })),
+)
+export const UsagePage = lazy(() =>
+  import('@/pages/UsagePage').then((m) => ({ default: m.UsagePage })),
+)
+export const FeedbackPage = lazy(() =>
+  import('@/pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
+)
+export const AuditPage = lazy(() =>
+  import('@/pages/AuditPage').then((m) => ({ default: m.AuditPage })),
+)
+export const StatusPage = lazy(() =>
+  import('@/pages/StatusPage').then((m) => ({ default: m.StatusPage })),
+)

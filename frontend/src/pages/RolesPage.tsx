@@ -8,16 +8,14 @@ import { useState } from 'react'
 import {
   App as AntdApp,
   Button,
-  Card,
   Form,
   Input,
   Modal,
   Popconfirm,
   Space,
   Table,
-  Tag,
 } from 'antd'
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
+import { PlusOutlined } from '@ant-design/icons'
 import type { RoleRead } from '@/client/types.gen'
 import {
   useCreateRoleMutation,
@@ -46,32 +44,26 @@ export function RolesPage() {
     { title: '名称', dataIndex: 'name', key: 'name' },
     { title: '描述', dataIndex: 'description', key: 'description' },
     {
-      title: '权限标签',
+      title: '能看到的标签',
       dataIndex: 'permission_tags',
       key: 'permission_tags',
-      render: (tags: string[]) => (
-        <Space size={4} wrap>
-          {tags.length === 0 ? (
-            <Tag>无</Tag>
-          ) : (
-            tags.map((t) => (
-              <Tag color={t === '*' ? 'gold' : 'blue'} key={t}>
-                {t}
-              </Tag>
-            ))
-          )}
-        </Space>
-      ),
+      render: (tags: string[]) =>
+        tags.length === 0 ? (
+          <span className="obs-sec-note">无，只能看全员可见的文档</span>
+        ) : (
+          tags.map((t) => (t === '*' ? '全部文档' : t)).join('、')
+        ),
     },
     {
-      title: '操作',
+      title: '',
       key: 'actions',
-      width: 180,
+      width: 150,
+      align: 'right' as const,
       render: (_: unknown, record: RoleRead) => (
         <Space>
           <Button
+            type="link"
             size="small"
-            icon={<EditOutlined />}
             onClick={() => setEditTarget(record)}
           >
             编辑
@@ -90,9 +82,9 @@ export function RolesPage() {
             }}
           >
             <Button
+              type="link"
               size="small"
               danger
-              icon={<DeleteOutlined />}
               disabled={PROTECTED.has(record.name)}
             >
               删除
@@ -104,9 +96,12 @@ export function RolesPage() {
   ]
 
   return (
-    <Card
-      title="角色管理"
-      extra={
+    <div>
+      <div className="obs-page-head">
+        <div className="obs-page-title">
+          <h1>角色</h1>
+          <span>角色的权限标签与文档的标签相同时，该角色的用户才能看到那份文档。</span>
+        </div>
         <Button
           type="primary"
           icon={<PlusOutlined />}
@@ -114,12 +109,12 @@ export function RolesPage() {
         >
           新建角色
         </Button>
-      }
-    >
+      </div>
       <Table<RoleRead>
         rowKey="id"
         loading={isLoading}
         columns={columns}
+        scroll={{ x: 'max-content' }}
         dataSource={roles ?? []}
         pagination={false}
       />
@@ -132,7 +127,7 @@ export function RolesPage() {
         target={editTarget}
         onClose={() => setEditTarget(null)}
       />
-    </Card>
+    </div>
   )
 }
 

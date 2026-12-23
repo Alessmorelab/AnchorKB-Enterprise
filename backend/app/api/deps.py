@@ -2,8 +2,10 @@
 
 引入认证依赖：
 - DbSession：请求级数据库 session
-- CurrentUser：解析 Bearer token → User；用户不存在 / 已禁用都翻译成 401
-- CurrentAdmin：在 CurrentUser 基础上再加管理员判断
+- AccountUser：只确认身份，待改密的用户也能通过
+- SessionUser：在 AccountUser 基础上排除 API 密钥
+- CurrentUser：已改密且有当前知识库的访问权
+- CurrentAdmin：在 CurrentUser 基础上要求管理员，且排除 API 密钥
 """
 
 from typing import Annotated
@@ -12,53 +14,43 @@ from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import PermissionDeniedError, UnauthorizedError
-from app.core.rate_limiter import get_rate_limiter
-from app.core.security import decode_access_token
-from app.db.models import User, UserStatus
-from app.db.repositories.user_repo import UserRepository
+from app.core.exceptions import PasswordChangeRequiredError, PermissionDeniedError
+from app.core.rate_limiter import get_rate_limiter, spend_daily_question
+from app.core.scope import access, credential
+from app.db.models import User
 from app.db.session import get_session
+from app.services.credentials import resolve_user
+from app.services.library import authorize
 from app.services.permission_service import is_admin
 
 
-def _parse_bearer_token(authorization: str | None) -> str:
-    """从 Authorization header 取出 Bearer token；缺失或格式错误统一 401。"""
-    if not authorization:
-        raise UnauthorizedError("请先登录")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise UnauthorizedError("无效的访问凭证")
-    return token
+async def get_account_user(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> User:
+    """只确认身份，用于 /auth 与 /account。待改密的用户也能通过，否则无法改密。
+
+    每个请求都重新查库，角色、状态、令牌版本变更后立即生效。
+    """
+    return await resolve_user(session, authorization)
+
+
+async def get_session_user(
+    user: Annotated[User, Depends(get_account_user)],
+) -> User:
+    """账号安全操作只接受页面登录。泄露的 API 密钥不能改密码，也不能再造密钥。"""
+    if credential.get() != "session":
+        raise PermissionDeniedError("API 密钥不能执行此操作，请在页面中登录")
+    return user
 
 
 async def get_current_user(
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(get_account_user)],
     library_id: Annotated[int, Header(alias="X-KB-ID")] = 1,
-    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> User:
-    """解析 Bearer token，查表拿到 User。
-
-    每个请求都重新查一次而不是把信息塞进 token：
-    - 角色 / 状态变更后立即生效，不必等 token 自然过期
-    - token 内只放 user_id，泄露 token 也拿不到额外用户信息
-    """
-    token = _parse_bearer_token(authorization)
-    subject = decode_access_token(token)
-
-    try:
-        from uuid import UUID
-
-        user_id = UUID(subject)
-    except (ValueError, TypeError) as exc:
-        raise UnauthorizedError("无效的访问凭证") from exc
-
-    user = await UserRepository(session).get_by_id(user_id)
-    if user is None:
-        raise UnauthorizedError("用户不存在或已被删除")
-    if user.status != UserStatus.ACTIVE:
-        raise UnauthorizedError("账号已被禁用")
-    from app.services.library import authorize
-
+    if user.must_change_password:
+        raise PasswordChangeRequiredError()
     await authorize(session, user, library_id)
     return user
 
@@ -69,6 +61,8 @@ async def get_current_admin(
     """仅 admin 可通过。普通用户 403。"""
     if not is_admin(user):
         raise PermissionDeniedError("仅管理员可访问")
+    if credential.get() != "session":
+        raise PermissionDeniedError("API 密钥不能执行管理操作，请在页面中登录")
     return user
 
 
@@ -78,28 +72,33 @@ async def enforce_rate_limit(
     """滑动窗口限流：按 user_id 维度，每分钟最多 RATE_LIMIT_PER_MINUTE 次。
 
     挂载在 chat / upload / reindex 等写接口；读接口（list / get）不挂以避免
-    前端列表 3s 轮询触发误伤。匿名 / API Key 入口的限流留给第 13 章 MCP。
+    前端列表 3s 轮询触发误伤。
     """
     if not settings.rate_limit_enabled:
         return
     await get_rate_limiter().check(f"user:{user.id}")
 
 
+async def enforce_question_quota(
+    user: Annotated[User, Depends(get_current_user)],
+    _: Annotated[None, Depends(enforce_rate_limit)],
+) -> None:
+    await spend_daily_question(user.id)
+
+
 DbSession = Annotated[AsyncSession, Depends(get_session)]
+AccountUser = Annotated[User, Depends(get_account_user)]
+SessionUser = Annotated[User, Depends(get_session_user)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 async def get_editor(user: CurrentUser):
-    from app.core.scope import access
-
     if access.get() == "reader":
         raise PermissionDeniedError("只读成员不可编辑")
     return user
 
 
 async def get_manager(user: CurrentUser):
-    from app.core.scope import access
-
     if access.get() not in ("owner", "manager"):
         raise PermissionDeniedError()
     return user
@@ -109,3 +108,4 @@ Editor = Annotated[User, Depends(get_editor)]
 Manager = Annotated[User, Depends(get_manager)]
 CurrentAdmin = Annotated[User, Depends(get_current_admin)]
 RateLimited = Annotated[None, Depends(enforce_rate_limit)]
+QuestionQuota = Annotated[None, Depends(enforce_question_quota)]

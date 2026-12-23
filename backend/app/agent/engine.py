@@ -14,10 +14,10 @@ import asyncio
 import json
 import re
 import time
-from typing import Literal
+from typing import Annotated, Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError
 
 from app.agent.tools import (
     ToolExecutionResult,
@@ -29,6 +29,7 @@ from app.agent.tools import (
     run_wiki_lookup,
 )
 from app.core.config import settings
+from app.core.exceptions import RetrievalUnavailableError
 from app.core.logging import get_logger
 from app.core.metrics import stage
 from app.core.scope import step_sink
@@ -55,42 +56,64 @@ _FAST_PATH_BLOCK_RE = re.compile(
 )
 
 
+def _clip(limit: int) -> BeforeValidator:
+    """模型偶尔写超长。说明文字截断即可，不能让整个决策作废。"""
+    return BeforeValidator(lambda v: v.strip()[:limit] if isinstance(v, str) else v)
+
+
+def _first(limit: int) -> BeforeValidator:
+    return BeforeValidator(lambda v: v[:limit] if isinstance(v, list) else v)
+
+
 class ToolCallSpec(BaseModel):
     tool: ToolName = Field(
         description="工具名称：hybrid_search / graph_traverse / wiki_lookup / calculate / global_summary"
     )
-    query: str = Field(
+    query: Annotated[str, _clip(240)] = Field(
         min_length=1,
         max_length=240,
         description="检索词、实体名、Wiki 主题，或 calculate 的纯四则数学表达式",
     )
-    doc_filter: str | None = Field(
+    doc_filter: Annotated[str | None, _clip(80)] = Field(
         default=None,
         max_length=80,
-        description="仅 hybrid_search 可选：按文档标题关键词优先过滤（如 2025年度财务决算 / 劳动合同法）",
+        description="仅 hybrid_search 可选：文档标题中的关键词，命中的文档优先检索",
     )
-    reason: str = Field(
-        min_length=1,
+    reason: Annotated[str, _clip(120)] = Field(
+        default="",
         max_length=120,
         description="一句话说明调用该工具的目的（中文）",
     )
+
+
+def _usable_calls(value: Any) -> Any:
+    """逐个校验，丢弃写错的调用，保留其余有效调用。"""
+    if not isinstance(value, list):
+        return value
+    calls = []
+    for item in value:
+        try:
+            calls.append(ToolCallSpec.model_validate(item))
+        except ValidationError:
+            logger.warning("忽略无效的工具调用: %r", item)
+    return calls[:3]
 
 
 class InitialPlan(BaseModel):
     complexity: Literal["simple", "multi_hop", "analytical"] = Field(
         description="问题复杂度：simple 单点直查 / multi_hop 跨文档多跳 / analytical 对比或数值分析"
     )
-    thought: str = Field(
-        min_length=1,
+    thought: Annotated[str, _clip(200)] = Field(
+        default="",
         max_length=200,
         description="一句话分析问题意图与检索策略（中文）",
     )
-    sub_goals: list[str] = Field(
+    sub_goals: Annotated[list[str], _first(4)] = Field(
         min_length=1,
         max_length=4,
         description="拆解后的 1~4 个具体可验证子目标",
     )
-    tool_calls: list[ToolCallSpec] = Field(
+    tool_calls: Annotated[list[ToolCallSpec], BeforeValidator(_usable_calls)] = Field(
         min_length=1,
         max_length=3,
         description="首轮并发执行的 1~3 个工具调用；首轮通常不调用 calculate（先查数据）",
@@ -98,8 +121,8 @@ class InitialPlan(BaseModel):
 
 
 class ReflectionDecision(BaseModel):
-    thought: str = Field(
-        min_length=1,
+    thought: Annotated[str, _clip(220)] = Field(
+        default="",
         max_length=220,
         description="一句话评估当前证据池对各子目标的覆盖情况（中文）",
     )
@@ -114,13 +137,13 @@ class ReflectionDecision(BaseModel):
         default_factory=list,
         description="仍缺少证据或待计算的子目标列表",
     )
-    tool_calls: list[ToolCallSpec] = Field(
+    tool_calls: Annotated[list[ToolCallSpec], BeforeValidator(_usable_calls)] = Field(
         default_factory=list,
         max_length=3,
         description="当 action=tool_calls 时给出的 1~3 个补充工具调用",
     )
-    reason: str = Field(
-        min_length=1,
+    reason: Annotated[str, _clip(140)] = Field(
+        default="",
         max_length=140,
         description="决策简述（中文）",
     )
@@ -139,19 +162,20 @@ _PLAN_SYSTEM = """你是企业级知识库 AI Agent 的任务规划器（Planner
 规划原则：
 - 单点简单问题：complexity="simple"，1 个子目标，1 次 hybrid_search（若涉及团队/变更/依赖可顺带加 1 次 wiki_lookup 或 graph_traverse）。
 - 复合多问/跨文档问题：complexity="multi_hop"，把每个子问题拆成独立子目标，并用多个并行的 hybrid_search 分别检索，避免把不相关主题混在一条 query 里互相干扰。
-- 当问题同时涉及「国家法律法规」与「公司内部流程/制度/SOP」（例如劳动合同法条款 + 公司离职/入职/报销申请流程），必须拆成 2 个并行 hybrid_search，分别检索法律原文与公司内部 SOP/制度（必要时用 doc_filter 区分）。
+- 当问题同时涉及外部法规与组织内部制度或流程时，必须拆成 2 个并行 hybrid_search，分别检索法规原文与内部文件（必要时用 doc_filter 区分）。
 - 无论是否调用 graph_traverse 或 wiki_lookup，首轮工具调用中应始终至少包含 1 次 hybrid_search，确保原始文档完整正文与表格进入证据池。
-- 财务对比/占比/折旧/股权/赔偿金等计算类问题：complexity="analytical"，首轮先并发检索所需原始数值，留待下一轮反思阶段调用 calculate 精确计算。"""
+- 对比、占比、增幅、分摊、赔付等需要计算的问题：complexity="analytical"，首轮先并发检索所需原始数值，留待下一轮反思阶段调用 calculate 精确计算。"""
 
 _REFLECT_SYSTEM = """你是企业级知识库 AI Agent 的语义反思器（Reflector）。
 你会看到用户原问题、已拆解的子目标、当前证据池中检索到的文档标题与原文摘要，以及前序工具笔记。
 请严格基于真实内容判断：
 
-1. **隐式桥接多跳（关键能力）**：如果问题需要「先从文档 A 找出中间实体/团队/系统/金额档位，再去查文档 B」（例如：先查出某系统的维护团队是「云杉团队」，再去查「云杉团队」相关的 P1 事故复盘或整改要求；或先查出旗舰版刊例价 1,280,000 元，再去查折扣审批红线并计算折后价），一旦你在首轮证据里发现了新的中间实体、人名、系统名或具体数字，而对应后续子目标尚未查到原文，**必须**输出 action="tool_calls"，用新发现的中间实体词发起精准 `hybrid_search` / `graph_traverse`！
-2. **精确数值计算**：如果问题明确要求计算具体数值（折后实付价、年折旧额、同比/环比差额、费用率变化、归属股数、赔偿金额等），且证据池已经拿到所需原始参数、但工具笔记里还没有对应的 `[沙箱计算]` 结果，**必须**输出 action="tool_calls" 调用 `calculate`，query 必须是纯数学表达式（如 `1280000 * 0.7` 或 `(2400 * (1 - 0.05)) / 4`），严禁包含中文单位或文字。
+1. **隐式桥接多跳（关键能力）**：如果问题需要「先从文档 A 找出中间实体/团队/系统/金额档位，再去查文档 B」（例如：先查到某个项目的负责人，再去查此人签署的文件；或先查到原价，再去查适用的优惠档位），一旦你在首轮证据里发现了新的中间实体、人名、系统名或具体数字，而对应后续子目标尚未查到原文，**必须**输出 action="tool_calls"，用新发现的中间实体词发起精准 `hybrid_search` / `graph_traverse`！
+2. **精确数值计算**：如果问题明确要求计算具体数值（合计、差额、比率、分摊额、同比或环比变化等），且证据池已经拿到所需原始参数、但工具笔记里还没有对应的 `[沙箱计算]` 结果，**必须**输出 action="tool_calls" 调用 `calculate`，query 必须是纯数学表达式（如 `37 * 3 + 5` 或 `(85 - 68) / 68 * 100`），严禁包含中文单位或文字。算式从问题和原文的原始数值写起，比例乘以原文规定的基数，不要误用上一步的结果作基数；有封顶或保底时用 min、max。
 3. **证据充分立即放行**：如果所有子目标都已有明确原文证据（且所需计算均已完成），立即输出 action="proceed"，避免无意义的重复检索。
-4. **严格时间/范围陷阱识别（防幻觉）**：仔细核对问题要求的**年份/期间/主体/状态**（如「2026 年全年经审计利润」「海外子公司」「2026 年度分红方案」）。如果证据池里只有近似但范围不符的材料（如只有 2026 半年报、管理层业绩指引或 2025 年数据），绝不能张冠李戴，直接输出 action="refuse"！
-5. **工具参数约束**：`wiki_lookup` 和 `graph_traverse` 只能传实体或主题名称，严禁传入 `.md`/`.pdf` 文件名。"""
+4. **严格时间/范围陷阱识别（防幻觉）**：仔细核对问题要求的**年份/期间/主体/地区/状态**。如果证据池里只有近似但范围不符的材料（如问全年却只有部分月份，问实际值却只有预测值，问某个分支机构却只有总部规定），绝不能张冠李戴，直接输出 action="refuse"！
+5. **工具参数约束**：`wiki_lookup` 和 `graph_traverse` 只能传实体或主题名称，严禁传入 `.md`/`.pdf` 文件名。
+6. **工具异常不等于没有资料**：工具记录中标为「异常」的调用结果未知，不能据此判断知识库未覆盖，也不能因此输出 action="refuse"；可以换用其他工具或改写检索词。"""
 
 
 def emit_live_step(step: dict) -> None:
@@ -159,9 +183,16 @@ def emit_live_step(step: dict) -> None:
     sink = step_sink.get()
     if sink is not None:
         try:
-            sink.put_nowait(dict(step))
+            sink.put_nowait({"event": "agent_step", "data": {"step": dict(step)}})
         except Exception:
             logger.debug("step_sink 推送跳过", exc_info=True)
+
+
+def emit_draft(text: str, attempt: int) -> None:
+    """推送尚未核验的草稿，前端须明确标注。每次携带全文，后一次覆盖前一次。"""
+    sink = step_sink.get()
+    if sink is not None and settings.stream_draft_enabled:
+        sink.put_nowait({"event": "draft", "data": {"text": text, "attempt": attempt}})
 
 
 def _rank_pool_chunks(pool: dict[str, RetrievedChunk]) -> list[RetrievedChunk]:
@@ -180,6 +211,7 @@ def _format_evidence_digest(
     pool: dict[str, RetrievedChunk],
     tool_notes: list[str],
     *,
+    feedback: list[str] | None = None,
     max_chunks: int = 10,
 ) -> str:
     ranked = _rank_pool_chunks(pool)[:max_chunks]
@@ -188,6 +220,9 @@ def _format_evidence_digest(
         lines.append("【工具观测与计算记录】")
         for note in tool_notes[-8:]:
             lines.append(f"- {note}")
+    if feedback:
+        lines.append("【未成功的工具调用】")
+        lines.extend(f"- {item}" for item in feedback[-6:])
     lines.append(f"【当前证据池 Top {len(ranked)}（共 {len(pool)} 条去重片段）】")
     for idx, chunk in enumerate(ranked, 1):
         meta: list[str] = []
@@ -205,6 +240,48 @@ def _format_evidence_digest(
     return "\n".join(lines)
 
 
+_DEEP_QUERY = re.compile(
+    r"依赖|团队|负责人|复盘|上游|下游|对比|比较|结合|汇总|分析|计算|增长|变动|差额|乘以|折扣|折旧|对应|经审计|海外|跨境|预测|分红|冲突|变更|如果|假如|为什么|设计逻辑|意义|如何理解|以外|分别|同时|以及|及其|并且|哪些|(?:和|与|、).{1,18}(?:和|与|、)"
+)
+
+
+def direct_lookup(question: str) -> bool:
+    """只缩短首轮规划，低置信度命中仍回到完整反思流程。"""
+    return (
+        len(question) <= 46
+        and question.count("？") + question.count("?") <= 1
+        and not _DEEP_QUERY.search(question)
+        and not _ANALYTICAL_RE.search(question)
+        and not re.search(
+            r"20\d{2}年|还需要|再查|哪.+哪|谁.+谁|多少.+多少", question.replace(" ", "")
+        )
+    )
+
+
+def confident_lookup(question, ranked):
+    """实体与问题的实词必须同时出现在同一条高相关原文中。"""
+    from app.ingestion.local import terms
+
+    if not direct_lookup(question):
+        return False
+    plain = re.sub(
+        r"是什么|是多少|多少|如何|哪个|什么|几天|几个|多长|请问|可以|需要|是否",
+        " ",
+        question,
+    )
+    keys = terms(plain) - {"的", "为", "是", "在", "有", "吗", "了"}
+    ids = set(re.findall(r"[a-z]+[0-9]+|[0-9]+[a-z]*", plain.lower()))
+    if len(keys) < 3:
+        return False
+    for c in ranked[:5]:
+        if (c.vector_score or 0) < 0.6:
+            continue
+        text = (c.document_name + " " + c.content).lower()
+        if all(t in text for t in ids) and len(keys & terms(text)) >= len(keys) * 0.65:
+            return True
+    return False
+
+
 async def plan_agent_step(state: RAGState) -> RAGState:
     """Round 1 调用结构化 Planner 拆解任务；Round 2+ 透传 Reflector 规划好的待执行工具。"""
     steps = list(state.get("agent_steps", []))
@@ -215,7 +292,7 @@ async def plan_agent_step(state: RAGState) -> RAGState:
         return {"agent_steps": steps}
 
     # 简单短单问快路径：跳过首轮 Planner LLM，直接发起混合检索压低延迟（若首轮证据不足仍会进 Reflector 补救）
-    if (
+    if direct_lookup(question) or (
         len(question) <= 22
         and question.count("？") + question.count("?") <= 1
         and not _ANALYTICAL_RE.search(question)
@@ -264,7 +341,10 @@ async def plan_agent_step(state: RAGState) -> RAGState:
         )
         plan: InitialPlan = await model.ainvoke(
             [
-                SystemMessage(content=_PLAN_SYSTEM),
+                SystemMessage(
+                    content=_PLAN_SYSTEM
+                    + "\n用简明短语填写字段，每个子目标、工具目的和摘要尽量不超过20字。保留实体名与全部限定条件。"
+                ),
                 HumanMessage(content=f"用户问题：{question}"),
             ]
         )
@@ -297,9 +377,7 @@ async def plan_agent_step(state: RAGState) -> RAGState:
         "route": route,
         "query": question,
         "sub_goals": list(plan.sub_goals),
-        "observation": " → ".join(
-            f"{c['tool']}({c['query'][:24]})" for c in calls
-        ),
+        "observation": " → ".join(f"{c['tool']}({c['query'][:24]})" for c in calls),
         "duration_ms": duration_ms,
         "status": "done",
     }
@@ -342,6 +420,31 @@ async def _dispatch_tool(
     )
 
 
+async def _run_tool(call: dict, permissions: list[str] | None) -> ToolExecutionResult:
+    """执行工具并把故障与“没有结果”分开。瞬时故障重试一次。"""
+    tool = call.get("tool", "hybrid_search")
+    t0 = time.perf_counter()
+    for attempt in range(2):
+        try:
+            return await _dispatch_tool(call, permissions)
+        except Exception:
+            logger.warning(
+                "agent tool failed: tool=%s attempt=%d", tool, attempt + 1, exc_info=True
+            )
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+    return ToolExecutionResult(
+        tool=tool,
+        query=str(call.get("query") or ""),
+        reason=str(call.get("reason") or ""),
+        chunks=[],
+        observation="工具暂时异常，本次结果未知（不代表没有相关内容）",
+        duration_ms=int((time.perf_counter() - t0) * 1000),
+        doc_filter=call.get("doc_filter"),
+        failed=True,
+    )
+
+
 async def execute_agent_tools(state: RAGState) -> RAGState:
     """并发执行本轮全部工具调用，增量并入跨轮证据池，并逐条推送执行轨迹。"""
     calls = list(state.get("pending_tool_calls") or [])
@@ -357,16 +460,28 @@ async def execute_agent_tools(state: RAGState) -> RAGState:
         ]
 
     current_round = state.get("retrieval_round", 0) + 1
+    # 同轮完全相同的请求只执行一次，不共享跨请求或跨权限结果。
+    unique = {}
+    for call in calls:
+        key = (call.get("tool"), call.get("query"), call.get("doc_filter"))
+        unique.setdefault(key, call)
     results = await asyncio.gather(
-        *(_dispatch_tool(call, permissions) for call in calls)
+        *(_run_tool(call, permissions) for call in unique.values())
     )
 
     pool: dict[str, RetrievedChunk] = dict(state.get("evidence_pool") or {})
     groups: list[list[str]] = list(state.get("tool_chunk_groups") or [])
     notes: list[str] = list(state.get("tool_notes") or [])
+    feedback: list[str] = list(state.get("tool_feedback") or [])
+    outage = bool(state.get("tool_outage"))
     steps = list(state.get("agent_steps", []))
 
     for res in results:
+        if res.failed:
+            outage = True
+            feedback.append(f"[异常] {res.tool}({res.query[:60]})：结果未知")
+        elif res.error:
+            feedback.append(f"[参数无效] {res.tool}：{res.error}")
         pool, newly_added = merge_evidence_pool(pool, res.chunks)
         if res.chunks:
             groups.append([str(c.chunk_id) for c in res.chunks[:6]])
@@ -392,7 +507,7 @@ async def execute_agent_tools(state: RAGState) -> RAGState:
             "pool_size": len(pool),
             "top_score": res.top_score,
             "duration_ms": res.duration_ms,
-            "status": "done",
+            "status": "error" if res.failed or res.error else "done",
         }
         steps.append(step)
         emit_live_step(step)
@@ -402,6 +517,8 @@ async def execute_agent_tools(state: RAGState) -> RAGState:
         "evidence_pool": pool,
         "tool_chunk_groups": groups,
         "tool_notes": notes,
+        "tool_feedback": feedback,
+        "tool_outage": outage,
         "retrieved_chunks": ranked_pool[:36],
         "agent_steps": steps,
         "pending_tool_calls": [],
@@ -422,6 +539,11 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
         if ranked and ranked[0].vector_score is not None
         else None
     )
+
+    outage = bool(state.get("tool_outage"))
+    if outage and not pool:
+        # 检索没有跑成，不能告诉用户“知识库没有相关内容”
+        raise RetrievalUnavailableError()
 
     # 1. 已达最大轮次：直接汇总进入精排，不再多耗一次 LLM
     if current_round >= settings.agent_max_rounds:
@@ -457,7 +579,7 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
         and len(sub_goals) <= 1
         and len(pool) >= 2
         and top_score is not None
-        and top_score >= 0.72
+        and (top_score >= 0.72 or confident_lookup(question, ranked))
         and not _ANALYTICAL_RE.search(question)
     ):
         step = {
@@ -486,7 +608,10 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
 
     # 3. 语义级 LLM Reflector：逐子目标审查真实证据摘要
     t0 = time.perf_counter()
-    digest = _format_evidence_digest(pool, tool_notes)
+    digest = _format_evidence_digest(
+        pool, tool_notes, feedback=state.get("tool_feedback")
+    )
+    degraded = False
     payload = {
         "question": question,
         "round": current_round,
@@ -500,7 +625,10 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
         )
         decision: ReflectionDecision = await model.ainvoke(
             [
-                SystemMessage(content=_REFLECT_SYSTEM),
+                SystemMessage(
+                    content=_REFLECT_SYSTEM
+                    + "\n只提供简短决策。摘要和理由各限30字，已覆盖的目标用简短标签列出，证据不足时保留全部必要的补查步骤。"
+                ),
                 HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
             ]
         )
@@ -508,13 +636,16 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
     except Exception:
         logger.warning("agent reflector 异常，降级 proceed", exc_info=True)
         stage("agent_reflect", t0, error=True)
+        degraded = True
         decision = ReflectionDecision(
-            thought="反思器调用异常，直接使用当前证据池进入精排",
+            thought="反思器暂时不可用，未检查子目标覆盖情况",
             action="proceed",
-            covered_goals=sub_goals,
-            missing_goals=[],
-            tool_calls=[],
-            reason="反思器降级放行",
+            reason="使用现有证据继续，由精排与逐句核验把关",
+        )
+    if decision.action == "refuse" and outage:
+        # 有工具没跑成时证据不完整，交给精排与核验判断，不提前拒答
+        decision = decision.model_copy(
+            update=dict(action="proceed", reason="部分工具异常，按现有证据继续核验")
         )
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
@@ -559,7 +690,9 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
             "reason": decision.reason,
             "route": state.get("route", "original"),
             "query": "；".join(c["query"] for c in next_calls),
-            "observation": " | ".join(obs_parts) if obs_parts else f"调度 {len(next_calls)} 个补充工具",
+            "observation": " | ".join(obs_parts)
+            if obs_parts
+            else f"调度 {len(next_calls)} 个补充工具",
             "retrieved_count": len(pool),
             "pool_size": len(pool),
             "top_score": top_score,
@@ -577,6 +710,15 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
             "pending_tool_calls": next_calls,
         }
 
+    if degraded:
+        observation = f"未做覆盖检查，直接使用证据池 {len(pool)} 条片段"
+    elif decision.missing_goals:
+        observation = "仍缺：" + "、".join(decision.missing_goals[:2])
+    elif outage:
+        observation = f"部分工具异常，使用已有的 {len(pool)} 条片段"
+    else:
+        observation = f"子目标已全部覆盖（证据池 {len(pool)} 条），进入统一精排"
+    covered = not (degraded or outage or decision.missing_goals)
     step = {
         "round": current_round,
         "action": "proceed",
@@ -585,11 +727,11 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
         "reason": decision.reason,
         "route": state.get("route", "original"),
         "query": question,
-        "observation": f"子目标已全部覆盖（证据池 {len(pool)} 条），进入统一精排",
+        "observation": observation,
         "retrieved_count": len(pool),
         "pool_size": len(pool),
         "top_score": top_score,
-        "sufficient": True,
+        "sufficient": covered,
         "duration_ms": duration_ms,
         "status": "done",
     }

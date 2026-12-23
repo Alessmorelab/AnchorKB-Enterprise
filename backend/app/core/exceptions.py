@@ -41,6 +41,14 @@ class PermissionDeniedError(AppException):
     http_status = HTTPStatus.FORBIDDEN
 
 
+class PasswordChangeRequiredError(AppException):
+    """初始密码或重置后的密码只能用来设置新密码。"""
+
+    code = "password_change_required"
+    message = "请先设置新密码"
+    http_status = HTTPStatus.FORBIDDEN
+
+
 class ConfigurationError(AppException):
     code = "configuration_error"
     message = "服务配置缺失"
@@ -59,9 +67,39 @@ class ConflictError(AppException):
     http_status = HTTPStatus.CONFLICT
 
 
+class RetrievalUnavailableError(AppException):
+    """检索没有跑成。必须与“检索完成但没有相关内容”区分。"""
+
+    code = "retrieval_unavailable"
+    message = "检索服务暂时不可用，请稍后重试"
+    http_status = HTTPStatus.SERVICE_UNAVAILABLE
+
+
+class GenerationUnavailableError(AppException):
+    """模型始终没有返回可用的回答。不能当作“没有依据”拒答。"""
+
+    code = "generation_unavailable"
+    message = "回答生成失败，请稍后重试"
+    http_status = HTTPStatus.SERVICE_UNAVAILABLE
+
+
+class VerificationUnavailableError(AppException):
+    """核验没有跑成。回答不能发布，也不能说成“没有找到依据”。"""
+
+    code = "verification_unavailable"
+    message = "答案核验服务暂时不可用，本次回答未发布，请稍后重试"
+    http_status = HTTPStatus.SERVICE_UNAVAILABLE
+
+
 class RateLimitedError(AppException):
     """滑动窗口限流命中。"""
 
     code = "rate_limited"
     message = "请求过于频繁，请稍后再试"
+    http_status = HTTPStatus.TOO_MANY_REQUESTS
+
+
+class QuotaExceededError(AppException):
+    code = "quota_exceeded"
+    message = "今天的提问次数已用完"
     http_status = HTTPStatus.TOO_MANY_REQUESTS

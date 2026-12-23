@@ -1,0 +1,61 @@
+# 容器内的前端站点与反向代理。HTTPS 由外层代理终止。
+# HTTPS 在外层代理终止时，把原始协议告诉后端
+map $http_x_forwarded_proto $origin_proto {
+    default $scheme;
+    https https;
+}
+
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 64m;
+    server_tokens off;
+
+    # 前面还有一层代理时，把它的地址写入 TRUSTED_PROXY，登录限流才能识别真实来源
+    set_real_ip_from ${TRUSTED_PROXY};
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    # 只加载本站资源。组件库在运行时写入样式，style-src 需要 unsafe-inline
+    add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+    # 只压缩静态资源，接口响应中含凭证，不与可控内容一起压缩
+    gzip on;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript image/svg+xml;
+
+    # 每次按名称解析，API 容器重建换地址后不必重启本容器
+    resolver 127.0.0.11 valid=10s;
+    set $api http://api:8100;
+
+    location ~ ^/(api/|mcp(/|$)) {
+        proxy_pass $api;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        # 覆盖而不是追加，客户端不能伪造来源地址
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $origin_proto;
+        # SSE：不缓冲，长超时
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    location /assets/ {
+        # 文件名带内容摘要，内容变化时地址也会变化
+        expires 1y;
+        try_files $uri =404;
+    }
+
+    location / {
+        # 每次校验首页，发布新版本后立即生效
+        expires -1;
+        try_files $uri /index.html;
+    }
+}

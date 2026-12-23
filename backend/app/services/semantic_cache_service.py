@@ -139,7 +139,25 @@ class SemanticCacheService:
             # 写缓存失败不影响主链路：用户已经拿到答案，缓存只是优化
             logger.exception("semantic cache save failed, skip")
 
+    async def invalidate_all(self) -> None:
+        """清空全部缓存条目，保留索引结构。异常由调用方处理。"""
+        await self._cache.aclear()
+
 
 @lru_cache(maxsize=1)
 def get_semantic_cache() -> SemanticCacheService:
     return SemanticCacheService()
+
+
+async def invalidate_semantic_cache() -> None:
+    """知识内容变更后清缓存。
+
+    Redis 故障不回滚已提交的编辑，但必须留下日志；命中缓存时还会核对引用原文，
+    因此清理失败也不会返回引用了旧原文的答案。
+    """
+    if not settings.semantic_cache_enabled:
+        return
+    try:
+        await get_semantic_cache().invalidate_all()
+    except Exception:
+        logger.exception("semantic cache invalidation failed")

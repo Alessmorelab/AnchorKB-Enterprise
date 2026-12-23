@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # 与 app.db.models.DocumentStatus 同步；用 Literal 让前端 openapi-typescript
 # 生成精确的字面量联合类型，而不是宽 string
 DocumentStatusValue = Literal["uploading", "parsing", "indexing", "ready", "failed"]
+DocumentFormatValue = Literal["pdf", "docx", "xlsx", "pptx", "txt", "md", "html"]
 IngestionTaskTypeValue = Literal["ingest", "reindex"]
 IngestionTaskStatusValue = Literal["pending", "running", "success", "failed"]
 
@@ -60,6 +61,8 @@ class DocumentListResponse(BaseModel):
     total: int
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
+    # 当前可见范围内各状态的文档数，不受搜索、筛选和分页影响
+    status_counts: dict[DocumentStatusValue, int] = Field(default_factory=dict)
 
 
 class DocumentPermissionTagsUpdate(BaseModel):

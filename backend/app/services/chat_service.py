@@ -11,12 +11,13 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from langsmith import traceable
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.metrics import stage
 from app.core.scope import step_sink, strategy
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.observability import build_trace_url, get_current_trace_id
 from app.db.models import AnswerCitation, Conversation, Message, User
@@ -216,10 +217,34 @@ class ChatService:
         return conversation, messages
 
     async def list_conversations(
-        self, page: int, page_size: int, *, user_id: UUID | None
+        self,
+        page: int,
+        page_size: int,
+        *,
+        user_id: UUID | None,
+        query: str | None = None,
     ) -> tuple[list[tuple[Conversation, int]], int]:
         repo = ConversationRepository(self.session)
-        return await repo.list_page(page=page, page_size=page_size, user_id=user_id)
+        return await repo.list_page(
+            page=page, page_size=page_size, user_id=user_id, query=query
+        )
+
+    async def rename_conversation(
+        self, conversation_id: UUID, title: str, *, user_id: UUID
+    ) -> Conversation:
+        title = " ".join(title.split())
+        if not title:
+            raise ValidationError("标题不能为空")
+        conversation = await self.get_conversation(conversation_id, user_id=user_id)
+        # 只改名，不改动更新时间，会话在列表中的位置保持不变
+        await self.session.execute(
+            update(Conversation)
+            .where(Conversation.id == conversation.id)
+            .values(title=title, updated_at=Conversation.updated_at)
+        )
+        await self.session.commit()
+        await self.session.refresh(conversation)
+        return conversation
 
     async def delete_conversation(
         self, conversation_id: UUID, *, user_id: UUID | None
@@ -243,15 +268,19 @@ class ChatService:
         """逐事件 yield SSE 载荷。
 
         事件协议（与前端约定）：
-            message_start → query_route → agent_steps → citations → token...
-            → [verify_result] → message_end
+            message_start → agent_step... → query_route → agent_steps → citations
+            → [draft / agent_step...] → [verify_result] → token... → message_end
+        - draft 携带尚未核验的全文，仅供页面提前展示，后一次覆盖前一次，不落库
         - 拒答路径不发 verify_result（拒答本身已经是终态）
         - verify_result.verified=False 时携带 replacement_answer，前端按它整段
           替换流式出来的答案，与 PRD"校验失败 → 拒答替换"对齐
         任何阶段出错则改 yield error 并提前结束。
         """
-        # 校验会话存在用 service 自带 session；流式跑用独立 session
+        # 校验会话存在用 service 自带 session；流式跑用独立 session。
+        # 请求级 session 要到 SSE 结束才关闭，立即提交以归还连接，
+        # 否则每个进行中的问答都会一直占用一个数据库连接。
         await self.get_conversation(conversation_id, user_id=current_user.id)
+        await self.session.commit()
         permissions = compute_user_permission_tags(current_user)
 
         async with AsyncSessionLocal() as session:
@@ -329,10 +358,10 @@ class ChatService:
                     }
                     return
 
+                await session.commit()  # 后续要等待模型，先归还连接
+
                 # 2. 语义缓存：相似度阈值 + 权限范围一致才视为命中。
-                # 命中时跳过整个图与 LLM，直接发缓存答案；query_embedding 在
-                # 未命中分支由 retrieve 节点重新算（这里不复用是为了让缓存查询
-                # 与主链路解耦，便于单独关闭语义缓存）
+                # 命中时跳过整个图与 LLM，直接发缓存答案
                 cache_hit = query_embedding = None
                 if not state.get("chat_history") and strategy.get() == "agent":
                     cache_hit, query_embedding = await self._try_cache_lookup(
@@ -361,7 +390,7 @@ class ChatService:
                 # 4. 跑 RAG 子图，同时通过 step_sink 实时推送每一步 Agent 规划/工具调用/反思事件
                 queue: asyncio.Queue[dict | None] = asyncio.Queue()
                 graph_task = gen_task = None
-                sink_token = step_sink.set(queue)
+                step_sink.set(queue)
                 try:
                     async def _run_graph() -> dict:
                         try:
@@ -374,7 +403,7 @@ class ChatService:
                         step_item = await queue.get()
                         if step_item is None:
                             break
-                        yield {"event": "agent_step", "data": {"step": step_item}}
+                        yield step_item
                     final_state = await graph_task
                     state.update(final_state)  # type: ignore[arg-type]
 
@@ -429,7 +458,7 @@ class ChatService:
                                 step_item = await gen_queue.get()
                                 if step_item is None:
                                     break
-                                yield {"event": "agent_step", "data": {"step": step_item}}
+                                yield step_item
                             await gen_task
                         else:
                             async for delta in stream_generate(state):
@@ -473,14 +502,20 @@ class ChatService:
                             else:
                                 yield {"event": "token", "data": {"delta": ""}}
                 finally:
-                    step_sink.reset(sink_token)
+                    step_sink.set(None)
                     # 浏览器中止或撤权中断时，不让后台模型调用脱离请求继续运行。
                     tasks = [t for t in (graph_task, gen_task) if t is not None]
                     for task in tasks:
                         if not task.done():
                             task.cancel()
+                    # Starlette 断开时会反复投递取消，这里的等待随时可能再次中断。
+                    # 不能用 gather：它会把每次取消都转给子任务，模型连接来不及关闭，
+                    # 仍会继续生成和计费。wait 中断时子任务照常完成清理。
                     if tasks:
-                        await asyncio.gather(*tasks, return_exceptions=True)
+                        await asyncio.wait(tasks)
+                        for task in tasks:
+                            if not task.cancelled():
+                                task.exception()
 
                 # 7. assistant 消息 + citations 同事务落库（保证两者原子）
                 await self._persist_assistant_message(
@@ -518,11 +553,13 @@ class ChatService:
                 # 注意：user 消息可能已在前面独立 commit，这里只回滚未提交的部分
                 # （比如 assistant 写入中途失败）。保留 user 消息便于前端排查 / 重试。
                 await session.rollback()
+                # 业务异常的文案面向用户，其他异常只进日志，不把内部细节发给浏览器
+                known = isinstance(exc, AppException)
                 yield {
                     "event": "error",
                     "data": {
-                        "code": "chat_stream_failed",
-                        "message": str(exc).strip() or "问答处理失败",
+                        "code": exc.code if known else "chat_stream_failed",
+                        "message": exc.message if known else "问答处理失败，请稍后重试",
                     },
                 }
 
@@ -538,7 +575,7 @@ class ChatService:
         if not settings.semantic_cache_enabled:
             return None, None
         try:
-            embedding = await embedder.get_embeddings().aembed_query(question)
+            embedding = await embedder.embed_query(question)
         except Exception:
             logger.exception("semantic cache: embedding failed, skip lookup")
             return None, None
@@ -547,12 +584,17 @@ class ChatService:
         except Exception:
             logger.exception("semantic cache unavailable")
             return None, None
-        # 文档可能已经删除、重建或改了权限。仅复用当前仍可见的引用。
+        # 文档可能已经删除、重建、编辑或改了权限。仅复用仍可见且原文未变的引用。
         if cached:
-            ids = {_safe_uuid(c.get("chunk_id")) for c in cached.citations}
-            repo = DocumentChunkRepository(self.session)
-            if not ids or None in ids or not await repo.all_visible(ids, permissions):
+            quotes = {
+                _safe_uuid(c.get("chunk_id")): c.get("quote") for c in cached.citations
+            }
+            if not quotes or None in quotes:
                 return None, embedding
+            async with AsyncSessionLocal() as session:
+                repo = DocumentChunkRepository(session)
+                if not await repo.quotes_current(quotes, permissions):
+                    return None, embedding
         return cached, embedding
 
     async def _stream_cache_hit(

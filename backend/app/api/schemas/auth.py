@@ -30,6 +30,8 @@ class UserRead(BaseModel):
     username: str
     display_name: str
     status: UserStatusValue
+    must_change_password: bool = False
+    last_login_at: datetime | None = None
     roles: list[RoleRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

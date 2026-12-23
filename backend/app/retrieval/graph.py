@@ -4,19 +4,13 @@ from sqlalchemy import func, or_
 
 from app.db.models import KnowledgeFact as Fact
 from app.ingestion.local import terms
+from app.retrieval.generic import GRAPH_WORDS, tenant_terms
 from app.retrieval.vector_retriever import RetrievedChunk
 from app.services.knowledge import visible
 
 
 def label(f):
     return f"{f.subject} —{f.relation}→ {f.target}"
-
-
-_GENERIC_HUB_TOKENS = {
-    "什么", "多少", "怎么", "如何", "哪些", "哪个", "是否", "可以", "需要", "分别",
-    "以及", "同时", "如果", "公司", "企业", "星图", "图数", "数科", "客户", "员工",
-    "系统", "管理", "制度", "规范", "规定", "办法",
-}
 
 
 class GraphRetriever:
@@ -49,7 +43,7 @@ class GraphRetriever:
             return (func.length(col) >= 2) & (func.strpos(query, func.lower(col)) > 0)
 
         direct = or_(match(Fact.subject), match(Fact.target))
-        # 先扩大候选池并优先长/具体实体，防止「星图数科/客户」等大节点按 Fact.id 截断挤掉真正相关的边
+        # 先扩大候选池并优先长/具体实体，防止组织名、客户等大节点按 Fact.id 截断挤掉真正相关的边
         seeds = (
             await self.session.execute(
                 stmt.where(or_(direct, Fact.summary.icontains(query, autoescape=True)))
@@ -65,7 +59,8 @@ class GraphRetriever:
         if not seeds:
             return []
         raw_tokens = terms(query)
-        specific_tokens = raw_tokens - _GENERIC_HUB_TOKENS or raw_tokens
+        ignored = GRAPH_WORDS | await tenant_terms(self.session)
+        specific_tokens = raw_tokens - ignored or raw_tokens
 
         def relevance(f, chunk_content: str = ""):
             fact_tokens = terms(
@@ -78,7 +73,7 @@ class GraphRetriever:
         scored_seeds = [
             (relevance(row[0], row[1].content), row) for row in seeds
         ]
-        # 剔除仅靠「星图数科/客户」等大实体撞上、与问句核心词零重合的噪声边
+        # 剔除仅靠组织名、客户等大实体撞上、与问句核心词零重合的噪声边
         scored_seeds = [(s, row) for s, row in scored_seeds if s >= 3]
         if not scored_seeds:
             return []

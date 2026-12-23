@@ -127,7 +127,9 @@ async def build_communities(
     communities: list[dict[str, Any]] = []
     for cid in ranked_cids:
         members = sorted(comm_nodes[cid], key=lambda n: (-degree[n], n))
-        hub = members[0]
+        # 跨社区的边会把对方的节点带进来，中心只能从本社区的节点里选
+        own = [n for n in members if node_comm.get(n) == cid] or members
+        hub = own[0]
         top_docs = [doc for doc, _ in comm_docs[cid].most_common(5)]
         sample_edges = [
             f"{s} —{r}→ {t}" for s, r, t, _, _ in comm_edges[cid][:6]
@@ -137,7 +139,7 @@ async def build_communities(
                 "id": cid,
                 "hub": hub,
                 "title": f"{hub} 知识社区",
-                "node_count": len(members),
+                "node_count": len(own),
                 "edge_count": len(comm_edges[cid]),
                 "top_entities": [[n, degree[n]] for n in members[:8]],
                 "documents": top_docs,

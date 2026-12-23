@@ -14,12 +14,22 @@ import bcrypt
 import jwt
 
 from app.core.config import settings
-from app.core.exceptions import UnauthorizedError
+from app.core.exceptions import UnauthorizedError, ValidationError
 
 
 def hash_password(plain: str) -> str:
     """bcrypt 默认 cost=12，单次哈希约 200ms，足够防御彩虹表 + 暴力破解。"""
     return bcrypt.hashpw(plain.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def check_password(password: str) -> None:
+    if len(password or "") < 12:
+        raise ValidationError("密码长度至少 12 位")
+    # bcrypt 只接受 72 字节以内的内容
+    if len(password.encode("utf-8")) > 72:
+        raise ValidationError("密码过长，最多 72 个字节")
+    if len(set(password)) < 5:
+        raise ValidationError("密码过于简单，请使用更多不同的字符")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
@@ -30,22 +40,23 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(subject: str) -> str:
-    """signed JWT。subject 约定放 user_id 字符串。"""
+def create_access_token(subject: str, version: int = 0) -> str:
+    """subject 为 user_id，version 与 users.token_version 一致时令牌才有效。"""
     if not settings.jwt_secret:
         # 启动期已经打过 ERROR；这里再兜一道，避免空 secret 签出"任何人都能伪造"的 token
         raise UnauthorizedError("服务端未配置 JWT secret，无法签发 token")
     now = datetime.now(UTC)
     payload = {
         "sub": subject,
+        "ver": version,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> str:
-    """返回 token 中 sub 字段（user_id 字符串）；任何失败都转 UnauthorizedError。"""
+def decode_access_token(token: str) -> tuple[str, int]:
+    """返回 (user_id, 令牌版本)；任何失败都转 UnauthorizedError。"""
     if not settings.jwt_secret:
         raise UnauthorizedError("服务端未配置 JWT secret")
     try:
@@ -60,4 +71,8 @@ def decode_access_token(token: str) -> str:
     subject = payload.get("sub")
     if not isinstance(subject, str) or not subject:
         raise UnauthorizedError("无效的访问凭证")
-    return subject
+    # 升级前签发的令牌没有版本号，按 0 处理，用户不必重新登录
+    version = payload.get("ver", 0)
+    if not isinstance(version, int):
+        raise UnauthorizedError("无效的访问凭证")
+    return subject, version

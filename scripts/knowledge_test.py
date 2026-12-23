@@ -33,7 +33,12 @@ with ExitStack() as stack:
         stack,
         admin,
         "users",
-        json=dict(username=key, password=pwd, display_name="图谱验收"),
+        json=dict(
+            username=key,
+            password=pwd,
+            display_name="图谱验收",
+            must_change_password=False,
+        ),
     )
     user = login(stack, key, pwd)
 

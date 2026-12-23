@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
+from app.core.scope import request_id
 
 logger = get_logger(__name__)
 
@@ -24,7 +25,13 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     logger.exception("unhandled exception at %s %s", request.method, request.url.path)
     return JSONResponse(
         status_code=500,
-        content={"code": "internal_error", "message": "服务内部错误"},
+        content={
+            "code": "internal_error",
+            "message": f"服务内部错误，请联系管理员并提供编号 {request_id.get()}",
+            "request_id": request_id.get(),
+        },
+        # 该响应由最外层中间件发出，不经过 RequestContextMiddleware
+        headers={"X-Request-ID": request_id.get()},
     )
 
 

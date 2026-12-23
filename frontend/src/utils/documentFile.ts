@@ -1,6 +1,10 @@
 /** 文档原文件 URL 工具：与后端 GET /documents/{id}/file 对齐。 */
 
-import { getAuthToken } from '@/stores/authStore'
+import { authHeaders } from '@/api/session'
+
+/** 与后端 ingestion/filetype.py 一致 */
+export const ACCEPTED = '.pdf,.docx,.xlsx,.pptx,.csv,.txt,.md,.markdown,.html,.htm'
+export const SUPPORTED_LABEL = '支持 PDF、Word、Excel、PPT、CSV、TXT、Markdown 和网页'
 
 const MARKDOWN_MIMES = new Set([
   'text/markdown',
@@ -17,7 +21,7 @@ const PREVIEWABLE_MIMES = new Set([
 
 export async function fetchDocumentFile(documentId: string, signal?: AbortSignal) {
   const res = await fetch(`/api/documents/${documentId}/file`, {
-    headers: { 'X-KB-ID':sessionStorage.getItem('kb')||'1',Authorization: `Bearer ${getAuthToken()}` },
+    headers: authHeaders(),
     signal,
   })
   if (!res.ok) throw new Error(`读取原文件失败（${res.status}）`)
@@ -26,7 +30,7 @@ export async function fetchDocumentFile(documentId: string, signal?: AbortSignal
   return isHtmlMime(blob.type.split(';')[0] ?? '') ? blob.slice(0, blob.size, 'application/octet-stream') : blob
 }
 
-/** 浏览器是否能内联预览该 mime 类型。DOCX 不行。 */
+/** 浏览器是否能直接显示。Office 文件和 CSV 不行。 */
 export function canPreviewInline(mimeType: string): boolean {
   return PREVIEWABLE_MIMES.has(mimeType)
 }

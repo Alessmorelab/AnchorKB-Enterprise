@@ -12,7 +12,7 @@ from langsmith import traceable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.repositories.chunk_repo import DocumentChunkRepository
-from app.ingestion.embedder import get_embeddings
+from app.ingestion import embedder
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,7 @@ class VectorRetriever:
         *,
         permission_tags: list[str] | None = None,
     ) -> list[RetrievedChunk]:
-        embedding = await get_embeddings().aembed_query(query)
+        embedding = await embedder.embed_query(query)
         rows = await self.chunk_repo.vector_search(
             embedding, top_k, permission_tags=permission_tags
         )

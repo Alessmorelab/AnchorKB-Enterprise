@@ -5,11 +5,11 @@
 
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.db.models import Role, User
+from app.db.models import Role, User, UserStatus
 
 
 class UserRepository:
@@ -34,7 +34,23 @@ class UserRepository:
             (await self.session.execute(select(func.count(User.id)))).scalar_one()
         )
 
-    async def list_paginated(self, page: int, page_size: int) -> tuple[list[User], int]:
+    async def count_active_admins(self) -> int:
+        """锁住 admin 角色行后再计数，两个管理员同时互相停用也会留下一个。"""
+        role_id = await self.session.scalar(
+            select(Role.id).where(Role.name == "admin").with_for_update()
+        )
+        return int(
+            await self.session.scalar(
+                select(func.count(User.id)).where(
+                    User.status == UserStatus.ACTIVE, User.roles.any(Role.id == role_id)
+                )
+            )
+            or 0
+        )
+
+    async def list_paginated(
+        self, page: int, page_size: int, query: str | None = None
+    ) -> tuple[list[User], int]:
         page = max(page, 1)
         page_size = max(min(page_size, 100), 1)
         offset = (page - 1) * page_size
@@ -46,6 +62,12 @@ class UserRepository:
             .options(selectinload(User.roles))
         )
         count_stmt = select(func.count(User.id))
+        if query and (text := query.strip()):
+            match = or_(
+                User.username.icontains(text, autoescape=True),
+                User.display_name.icontains(text, autoescape=True),
+            )
+            items_stmt, count_stmt = items_stmt.where(match), count_stmt.where(match)
         items = (await self.session.execute(items_stmt)).scalars().all()
         total = (await self.session.execute(count_stmt)).scalar_one()
         return list(items), int(total)

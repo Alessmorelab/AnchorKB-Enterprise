@@ -57,6 +57,9 @@ class RAGState(TypedDict, total=False):
     evidence_pool: dict[str, RetrievedChunk]
     tool_chunk_groups: list[list[str]]
     tool_notes: list[str]
+    # 未成功的工具调用说明，以及是否有工具因故障未跑成
+    tool_feedback: list[str]
+    tool_outage: bool
 
     # rerank 后基于 Top1 score 的拒答闸门
     # False 时图走向 refuse 节点；True 时图走向 END

@@ -2,7 +2,7 @@
  * 用户管理 API 薄包装与 hooks（admin 用）。
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   assignUserRoles as sdkAssignUserRoles,
   createUser as sdkCreateUser,
@@ -17,12 +17,13 @@ import type {
 } from '@/client/types.gen'
 import { usersListKey } from '@/api/queryKeys'
 
-export function useUsers(page = 1, pageSize = 20) {
+export function useUsers(page = 1, pageSize = 20, q = '') {
   return useQuery({
-    queryKey: usersListKey(page, pageSize),
+    placeholderData: keepPreviousData,
+    queryKey: usersListKey(page, pageSize, q),
     queryFn: async () =>
       (
-        await sdkListUsers({ query: { page, page_size: pageSize } })
+        await sdkListUsers({ query: { page, page_size: pageSize, q: q || undefined } })
       ).data,
   })
 }

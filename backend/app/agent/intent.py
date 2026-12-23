@@ -72,6 +72,24 @@ def _categorize_doc(name: str) -> str:
     return "通用文档"
 
 
+def _title(name: str) -> str:
+    """去掉扩展名和编号前缀，便于放进问句。"""
+    return re.sub(r"^\d+[-_.、]\s*", "", re.sub(r"\.[A-Za-z]{2,8}$", "", name))
+
+
+def _sample_questions(groups: dict[str, list[str]]) -> str:
+    """用当前用户可见的文档生成示例，不同分类各取一份。"""
+    titles = [_title(items[0]) for items in groups.values()][:3]
+    if not titles:
+        return "上传文档后，可以直接针对其中的内容提问。"
+    questions = [f"《{titles[0]}》主要规定了什么？"]
+    if len(titles) > 1:
+        questions.append(f"《{titles[1]}》里有哪些关键数字和适用条件？")
+    if len(titles) > 2:
+        questions.append(f"《{titles[0]}》和《{titles[2]}》有哪些相互关联的要求？")
+    return "\n".join(f"{i}. *{q}*" for i, q in enumerate(questions, 1))
+
+
 async def try_handle_conversational_intent(
     question: str,
     permissions: list[str] | None,
@@ -127,10 +145,7 @@ async def try_handle_conversational_intent(
             f"- **RBAC 权限隔离与防幻觉核验**：严格按部门权限过滤可见内容，每句事实经过独立核验，知识库未覆盖的内容会诚实说明。\n\n"
             f"### 当前权限可见的知识范围\n"
             f"{cat_summary or '当前库暂无已就绪文档，请先在「文档资产」页面上传文档。'}\n\n"
-            f"### 你可以直接这样问我\n"
-            f"1. *单笔 2,000 万元非关联采购合同需要哪些层级审批？如果涉及 GPU 算力集群，折旧年限是多少？*\n"
-            f"2. *星穹 API 网关目前由哪个团队维护？它的上下游依赖关系与核心限流配置是什么？*\n"
-            f"3. *对比星图数科 2025 年全年与 2026 年上半年营收和研发费用，并计算研发费用率变化*"
+            f"### 你可以直接这样问我\n{_sample_questions(groups)}"
         )
         reason = f"识别为助手能力咨询/问候，基于当前权限可见的 {len(doc_names)} 份文档生成引导回复"
 

@@ -11,3 +11,13 @@ step_sink = ContextVar("step_sink", default=None)
 
 # 评测集级白名单，整套题共用；线上请求不启用，绝不按单题标准答案选文档。
 evaluation_docs = ContextVar("evaluation_docs", default=None)
+
+# 单次检索限定的文档，叠加在权限与知识库过滤之上，只会缩小范围。
+search_docs = ContextVar("search_docs", default=None)
+
+# 由中间件和鉴权依赖写入，供日志与操作记录使用
+request_id = ContextVar("request_id", default="")
+client_ip = ContextVar("client_ip", default=None)
+actor = ContextVar("actor", default=None)
+# 凭证类型：session 为页面登录，key 为 API 密钥
+credential = ContextVar("credential", default="session")

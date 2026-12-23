@@ -2,7 +2,7 @@
 
 import { type Client, formDataBodySerializer, type Options as Options2, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AliasesApiOpsAliasesGetData, AliasesApiOpsAliasesGetErrors, AliasesApiOpsAliasesGetResponses, ArchiveApiLibrariesKidDeleteData, ArchiveApiLibrariesKidDeleteErrors, ArchiveApiLibrariesKidDeleteResponses, AssignUserRolesData, AssignUserRolesErrors, AssignUserRolesResponses, BindApiOpsAliasesPutData, BindApiOpsAliasesPutErrors, BindApiOpsAliasesPutResponses, CancelApiOpsExperimentsEidDeleteData, CancelApiOpsExperimentsEidDeleteErrors, CancelApiOpsExperimentsEidDeleteResponses, CompareApiOpsExperimentsPostData, CompareApiOpsExperimentsPostErrors, CompareApiOpsExperimentsPostResponses, CreateApiLibrariesPostData, CreateApiLibrariesPostErrors, CreateApiLibrariesPostResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateEvaluationRunData, CreateEvaluationRunErrors, CreateEvaluationRunResponses, CreateRoleData, CreateRoleErrors, CreateRoleResponses, CreateUserData, CreateUserErrors, CreateUserResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteEvaluationRunData, DeleteEvaluationRunErrors, DeleteEvaluationRunResponses, DeleteRoleData, DeleteRoleErrors, DeleteRoleResponses, DeleteUserData, DeleteUserErrors, DeleteUserResponses, DownloadDocumentData, DownloadDocumentErrors, DownloadDocumentResponses, ExperimentsApiOpsExperimentsGetData, ExperimentsApiOpsExperimentsGetErrors, ExperimentsApiOpsExperimentsGetResponses, GetConversationData, GetConversationErrors, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetDocumentChunkData, GetDocumentChunkErrors, GetDocumentChunkResponses, GetDocumentData, GetDocumentErrors, GetDocumentResponses, GetEvaluationItemData, GetEvaluationItemErrors, GetEvaluationItemResponses, GetEvaluationRunData, GetEvaluationRunErrors, GetEvaluationRunResponses, GetEvidenceData, GetEvidenceErrors, GetEvidenceResponses, GetWikiData, GetWikiErrors, GetWikiResponses, GrantApiLibrariesKidMembersPutData, GrantApiLibrariesKidMembersPutErrors, GrantApiLibrariesKidMembersPutResponses, GraphSummaryData, GraphSummaryErrors, GraphSummaryResponses, HealthAppData, HealthAppResponses, HealthCosData, HealthCosResponses, HealthDbData, HealthDbResponses, LibrariesApiLibrariesGetData, LibrariesApiLibrariesGetErrors, LibrariesApiLibrariesGetResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListDocumentChunksData, ListDocumentChunksErrors, ListDocumentChunksResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListEvaluationDatasetsData, ListEvaluationDatasetsErrors, ListEvaluationDatasetsResponses, ListEvaluationItemsData, ListEvaluationItemsErrors, ListEvaluationItemsResponses, ListEvaluationRunsData, ListEvaluationRunsErrors, ListEvaluationRunsResponses, ListFactsData, ListFactsErrors, ListFactsResponses, ListRolesData, ListRolesErrors, ListRolesResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LoginData, LoginErrors, LoginResponses, MembersApiLibrariesKidMembersGetData, MembersApiLibrariesKidMembersGetErrors, MembersApiLibrariesKidMembersGetResponses, OverviewApiOpsOverviewGetData, OverviewApiOpsOverviewGetErrors, OverviewApiOpsOverviewGetResponses, ReindexDocumentData, ReindexDocumentErrors, ReindexDocumentResponses, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostData, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostErrors, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostResponses, RetryDocumentData, RetryDocumentErrors, RetryDocumentResponses, ReviewFactData, ReviewFactErrors, ReviewFactResponses, RevokeApiLibrariesKidMembersUidDeleteData, RevokeApiLibrariesKidMembersUidDeleteErrors, RevokeApiLibrariesKidMembersUidDeleteResponses, StreamChatData, StreamChatErrors, StreamChatResponses, UnlinkApiOpsAliasesDeleteData, UnlinkApiOpsAliasesDeleteErrors, UnlinkApiOpsAliasesDeleteResponses, UpdateDocumentPermissionTagsData, UpdateDocumentPermissionTagsErrors, UpdateDocumentPermissionTagsResponses, UpdateEvaluationItemData, UpdateEvaluationItemErrors, UpdateEvaluationItemResponses, UpdateRoleData, UpdateRoleErrors, UpdateRoleResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, VersionsApiDocumentsDocumentIdVersionsGetData, VersionsApiDocumentsDocumentIdVersionsGetErrors, VersionsApiDocumentsDocumentIdVersionsGetResponses } from './types.gen';
+import type { AliasesApiOpsAliasesGetData, AliasesApiOpsAliasesGetErrors, AliasesApiOpsAliasesGetResponses, ArchiveApiLibrariesKidDeleteData, ArchiveApiLibrariesKidDeleteErrors, ArchiveApiLibrariesKidDeleteResponses, AssignUserRolesData, AssignUserRolesErrors, AssignUserRolesResponses, BindApiOpsAliasesPutData, BindApiOpsAliasesPutErrors, BindApiOpsAliasesPutResponses, CancelOrDeleteApiOpsExperimentsEidDeleteData, CancelOrDeleteApiOpsExperimentsEidDeleteErrors, CancelOrDeleteApiOpsExperimentsEidDeleteResponses, ChangePasswordData, ChangePasswordErrors, ChangePasswordResponses, CompareApiOpsExperimentsPostData, CompareApiOpsExperimentsPostErrors, CompareApiOpsExperimentsPostResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateApiLibrariesPostData, CreateApiLibrariesPostErrors, CreateApiLibrariesPostResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateEvaluationRunData, CreateEvaluationRunErrors, CreateEvaluationRunResponses, CreateRoleData, CreateRoleErrors, CreateRoleResponses, CreateUserData, CreateUserErrors, CreateUserResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteDocumentChunkData, DeleteDocumentChunkErrors, DeleteDocumentChunkResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteEvaluationRunData, DeleteEvaluationRunErrors, DeleteEvaluationRunResponses, DeleteRoleData, DeleteRoleErrors, DeleteRoleResponses, DeleteUserData, DeleteUserErrors, DeleteUserResponses, DownloadDocumentData, DownloadDocumentErrors, DownloadDocumentResponses, ExperimentsApiOpsExperimentsGetData, ExperimentsApiOpsExperimentsGetErrors, ExperimentsApiOpsExperimentsGetResponses, ExportAuditLogsData, ExportAuditLogsErrors, ExportAuditLogsResponses, FindGraphPathData, FindGraphPathErrors, FindGraphPathResponses, GetConversationData, GetConversationErrors, GetConversationResponses, GetCurrentUserData, GetCurrentUserErrors, GetCurrentUserResponses, GetDocumentChunkData, GetDocumentChunkErrors, GetDocumentChunkResponses, GetDocumentData, GetDocumentErrors, GetDocumentResponses, GetEvaluationItemData, GetEvaluationItemErrors, GetEvaluationItemResponses, GetEvaluationRunData, GetEvaluationRunErrors, GetEvaluationRunResponses, GetEvidenceData, GetEvidenceErrors, GetEvidenceResponses, GetQuotaData, GetQuotaErrors, GetQuotaResponses, GetSubgraphData, GetSubgraphErrors, GetSubgraphResponses, GetSystemStatusData, GetSystemStatusErrors, GetSystemStatusResponses, GetUsageData, GetUsageErrors, GetUsageResponses, GetWikiData, GetWikiErrors, GetWikiResponses, GrantApiLibrariesKidMembersPutData, GrantApiLibrariesKidMembersPutErrors, GrantApiLibrariesKidMembersPutResponses, GraphSummaryData, GraphSummaryErrors, GraphSummaryResponses, HealthAppData, HealthAppResponses, HealthCosData, HealthCosResponses, HealthDbData, HealthDbResponses, HealthReadyData, HealthReadyErrors, HealthReadyResponses, ImportDocumentFromUrlData, ImportDocumentFromUrlErrors, ImportDocumentFromUrlResponses, LibrariesApiLibrariesGetData, LibrariesApiLibrariesGetErrors, LibrariesApiLibrariesGetResponses, ListApiKeysData, ListApiKeysErrors, ListApiKeysResponses, ListAuditActionsData, ListAuditActionsErrors, ListAuditActionsResponses, ListAuditLogsData, ListAuditLogsErrors, ListAuditLogsResponses, ListCommunitiesData, ListCommunitiesErrors, ListCommunitiesResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListDocumentChunksData, ListDocumentChunksErrors, ListDocumentChunksResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListEvaluationDatasetsData, ListEvaluationDatasetsErrors, ListEvaluationDatasetsResponses, ListEvaluationItemsData, ListEvaluationItemsErrors, ListEvaluationItemsResponses, ListEvaluationRunsData, ListEvaluationRunsErrors, ListEvaluationRunsResponses, ListFactsData, ListFactsErrors, ListFactsResponses, ListFeedbackData, ListFeedbackErrors, ListFeedbackResponses, ListRolesData, ListRolesErrors, ListRolesResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LoginData, LoginErrors, LoginResponses, MembersApiLibrariesKidMembersGetData, MembersApiLibrariesKidMembersGetErrors, MembersApiLibrariesKidMembersGetResponses, OverviewApiOpsOverviewGetData, OverviewApiOpsOverviewGetErrors, OverviewApiOpsOverviewGetResponses, ReindexDocumentData, ReindexDocumentErrors, ReindexDocumentResponses, RenameConversationData, RenameConversationErrors, RenameConversationResponses, ResolveFeedbackData, ResolveFeedbackErrors, ResolveFeedbackResponses, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostData, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostErrors, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostResponses, RetryDocumentData, RetryDocumentErrors, RetryDocumentResponses, ReviewFactData, ReviewFactErrors, ReviewFactResponses, RevokeApiKeyData, RevokeApiKeyErrors, RevokeApiKeyResponses, RevokeApiLibrariesKidMembersUidDeleteData, RevokeApiLibrariesKidMembersUidDeleteErrors, RevokeApiLibrariesKidMembersUidDeleteResponses, RevokeSessionsData, RevokeSessionsErrors, RevokeSessionsResponses, StreamChatData, StreamChatErrors, StreamChatResponses, SubmitFeedbackData, SubmitFeedbackErrors, SubmitFeedbackResponses, UnlinkApiOpsAliasesDeleteData, UnlinkApiOpsAliasesDeleteErrors, UnlinkApiOpsAliasesDeleteResponses, UpdateDocumentChunkData, UpdateDocumentChunkErrors, UpdateDocumentChunkResponses, UpdateDocumentPermissionTagsData, UpdateDocumentPermissionTagsErrors, UpdateDocumentPermissionTagsResponses, UpdateEvaluationItemData, UpdateEvaluationItemErrors, UpdateEvaluationItemResponses, UpdateRoleData, UpdateRoleErrors, UpdateRoleResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, VersionsApiDocumentsDocumentIdVersionsGetData, VersionsApiDocumentsDocumentIdVersionsGetErrors, VersionsApiDocumentsDocumentIdVersionsGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -17,6 +17,96 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
      */
     meta?: Record<string, unknown>;
 };
+
+/**
+ * Change Password
+ *
+ * 改密后其他设备全部下线，当前页面用返回的新令牌继续使用。
+ */
+export const changePassword = <ThrowOnError extends boolean = false>(options: Options<ChangePasswordData, ThrowOnError>) => (options.client ?? client).post<ChangePasswordResponses, ChangePasswordErrors, ThrowOnError>({
+    url: '/api/account/password',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Revoke Sessions
+ */
+export const revokeSessions = <ThrowOnError extends boolean = false>(options?: Options<RevokeSessionsData, ThrowOnError>) => (options?.client ?? client).post<RevokeSessionsResponses, RevokeSessionsErrors, ThrowOnError>({ url: '/api/account/sessions/revoke', ...options });
+
+/**
+ * Quota
+ */
+export const getQuota = <ThrowOnError extends boolean = false>(options?: Options<GetQuotaData, ThrowOnError>) => (options?.client ?? client).get<GetQuotaResponses, GetQuotaErrors, ThrowOnError>({ url: '/api/account/quota', ...options });
+
+/**
+ * List Keys
+ */
+export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Options<ListApiKeysData, ThrowOnError>) => (options?.client ?? client).get<ListApiKeysResponses, ListApiKeysErrors, ThrowOnError>({ url: '/api/account/keys', ...options });
+
+/**
+ * Create Key
+ *
+ * 明文只在这里返回一次，之后无法再查看。
+ */
+export const createApiKey = <ThrowOnError extends boolean = false>(options: Options<CreateApiKeyData, ThrowOnError>) => (options.client ?? client).post<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError>({
+    url: '/api/account/keys',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Revoke Key
+ */
+export const revokeApiKey = <ThrowOnError extends boolean = false>(options: Options<RevokeApiKeyData, ThrowOnError>) => (options.client ?? client).delete<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError>({ url: '/api/account/keys/{key_id}', ...options });
+
+/**
+ * Audit Actions
+ */
+export const listAuditActions = <ThrowOnError extends boolean = false>(options?: Options<ListAuditActionsData, ThrowOnError>) => (options?.client ?? client).get<ListAuditActionsResponses, ListAuditActionsErrors, ThrowOnError>({ url: '/api/admin/audit/actions', ...options });
+
+/**
+ * Audit Logs
+ */
+export const listAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<ListAuditLogsData, ThrowOnError>) => (options?.client ?? client).get<ListAuditLogsResponses, ListAuditLogsErrors, ThrowOnError>({ url: '/api/admin/audit', ...options });
+
+/**
+ * Export Audit
+ */
+export const exportAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<ExportAuditLogsData, ThrowOnError>) => (options?.client ?? client).get<ExportAuditLogsResponses, ExportAuditLogsErrors, ThrowOnError>({ url: '/api/admin/audit/export', ...options });
+
+/**
+ * List Feedback
+ */
+export const listFeedback = <ThrowOnError extends boolean = false>(options?: Options<ListFeedbackData, ThrowOnError>) => (options?.client ?? client).get<ListFeedbackResponses, ListFeedbackErrors, ThrowOnError>({ url: '/api/admin/feedback', ...options });
+
+/**
+ * Resolve Feedback
+ */
+export const resolveFeedback = <ThrowOnError extends boolean = false>(options: Options<ResolveFeedbackData, ThrowOnError>) => (options.client ?? client).patch<ResolveFeedbackResponses, ResolveFeedbackErrors, ThrowOnError>({
+    url: '/api/admin/feedback/{message_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Get Usage
+ */
+export const getUsage = <ThrowOnError extends boolean = false>(options?: Options<GetUsageData, ThrowOnError>) => (options?.client ?? client).get<GetUsageResponses, GetUsageErrors, ThrowOnError>({ url: '/api/admin/usage', ...options });
+
+/**
+ * Status
+ */
+export const getSystemStatus = <ThrowOnError extends boolean = false>(options?: Options<GetSystemStatusData, ThrowOnError>) => (options?.client ?? client).get<GetSystemStatusResponses, GetSystemStatusErrors, ThrowOnError>({ url: '/api/admin/status', ...options });
 
 /**
  * Libraries
@@ -85,9 +175,9 @@ export const compareApiOpsExperimentsPost = <ThrowOnError extends boolean = fals
 });
 
 /**
- * Cancel
+ * Cancel Or Delete
  */
-export const cancelApiOpsExperimentsEidDelete = <ThrowOnError extends boolean = false>(options: Options<CancelApiOpsExperimentsEidDeleteData, ThrowOnError>) => (options.client ?? client).delete<CancelApiOpsExperimentsEidDeleteResponses, CancelApiOpsExperimentsEidDeleteErrors, ThrowOnError>({ url: '/api/ops/experiments/{eid}', ...options });
+export const cancelOrDeleteApiOpsExperimentsEidDelete = <ThrowOnError extends boolean = false>(options: Options<CancelOrDeleteApiOpsExperimentsEidDeleteData, ThrowOnError>) => (options.client ?? client).delete<CancelOrDeleteApiOpsExperimentsEidDeleteResponses, CancelOrDeleteApiOpsExperimentsEidDeleteErrors, ThrowOnError>({ url: '/api/ops/experiments/{eid}', ...options });
 
 /**
  * Unlink
@@ -115,6 +205,13 @@ export const bindApiOpsAliasesPut = <ThrowOnError extends boolean = false>(optio
  * Health
  */
 export const healthApp = <ThrowOnError extends boolean = false>(options?: Options<HealthAppData, ThrowOnError>) => (options?.client ?? client).get<HealthAppResponses, unknown, ThrowOnError>({ url: '/api/health', ...options });
+
+/**
+ * Health Ready
+ *
+ * 供负载均衡判断能否转发请求：数据库与 Redis 都可用才算就绪。
+ */
+export const healthReady = <ThrowOnError extends boolean = false>(options?: Options<HealthReadyData, ThrowOnError>) => (options?.client ?? client).get<HealthReadyResponses, HealthReadyErrors, ThrowOnError>({ url: '/api/health/ready', ...options });
 
 /**
  * Health Db
@@ -158,6 +255,21 @@ export const getWiki = <ThrowOnError extends boolean = false>(options: Options<G
  * 全库只聚合授权边。节点点选后由 facts 分页加载单个邻域。
  */
 export const graphSummary = <ThrowOnError extends boolean = false>(options?: Options<GraphSummaryData, ThrowOnError>) => (options?.client ?? client).get<GraphSummaryResponses, GraphSummaryErrors, ThrowOnError>({ url: '/api/knowledge/graph', ...options });
+
+/**
+ * List Communities
+ */
+export const listCommunities = <ThrowOnError extends boolean = false>(options?: Options<ListCommunitiesData, ThrowOnError>) => (options?.client ?? client).get<ListCommunitiesResponses, ListCommunitiesErrors, ThrowOnError>({ url: '/api/knowledge/communities', ...options });
+
+/**
+ * Get Subgraph
+ */
+export const getSubgraph = <ThrowOnError extends boolean = false>(options?: Options<GetSubgraphData, ThrowOnError>) => (options?.client ?? client).get<GetSubgraphResponses, GetSubgraphErrors, ThrowOnError>({ url: '/api/knowledge/subgraph', ...options });
+
+/**
+ * Get Graph Path
+ */
+export const findGraphPath = <ThrowOnError extends boolean = false>(options: Options<FindGraphPathData, ThrowOnError>) => (options.client ?? client).get<FindGraphPathResponses, FindGraphPathErrors, ThrowOnError>({ url: '/api/knowledge/path', ...options });
 
 /**
  * Login
@@ -333,9 +445,30 @@ export const downloadDocument = <ThrowOnError extends boolean = false>(options: 
 export const listDocumentChunks = <ThrowOnError extends boolean = false>(options: Options<ListDocumentChunksData, ThrowOnError>) => (options.client ?? client).get<ListDocumentChunksResponses, ListDocumentChunksErrors, ThrowOnError>({ url: '/api/documents/{document_id}/chunks', ...options });
 
 /**
+ * Delete Document Chunk
+ *
+ * 删除低质量/空白切片，关联的图谱事实随外键级联清除。
+ */
+export const deleteDocumentChunk = <ThrowOnError extends boolean = false>(options: Options<DeleteDocumentChunkData, ThrowOnError>) => (options.client ?? client).delete<DeleteDocumentChunkResponses, DeleteDocumentChunkErrors, ThrowOnError>({ url: '/api/documents/{document_id}/chunks/{chunk_id}', ...options });
+
+/**
  * Get Document Chunk
  */
 export const getDocumentChunk = <ThrowOnError extends boolean = false>(options: Options<GetDocumentChunkData, ThrowOnError>) => (options.client ?? client).get<GetDocumentChunkResponses, GetDocumentChunkErrors, ThrowOnError>({ url: '/api/documents/{document_id}/chunks/{chunk_id}', ...options });
+
+/**
+ * Update Document Chunk
+ *
+ * 在线微调切片正文，同步重算向量与图谱事实（全文索引由数据库自动维护）。
+ */
+export const updateDocumentChunk = <ThrowOnError extends boolean = false>(options: Options<UpdateDocumentChunkData, ThrowOnError>) => (options.client ?? client).patch<UpdateDocumentChunkResponses, UpdateDocumentChunkErrors, ThrowOnError>({
+    url: '/api/documents/{document_id}/chunks/{chunk_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Evidence
@@ -353,6 +486,20 @@ export const versionsApiDocumentsDocumentIdVersionsGet = <ThrowOnError extends b
  * Restore
  */
 export const restoreApiDocumentsDocumentIdVersionsNumberRestorePost = <ThrowOnError extends boolean = false>(options: Options<RestoreApiDocumentsDocumentIdVersionsNumberRestorePostData, ThrowOnError>) => (options.client ?? client).post<RestoreApiDocumentsDocumentIdVersionsNumberRestorePostResponses, RestoreApiDocumentsDocumentIdVersionsNumberRestorePostErrors, ThrowOnError>({ url: '/api/documents/{document_id}/versions/{number}/restore', ...options });
+
+/**
+ * Import Document From Url
+ *
+ * 外部数据源连接器：安全抓取公网 Markdown / HTML / PDF 文档并入库编译。
+ */
+export const importDocumentFromUrl = <ThrowOnError extends boolean = false>(options: Options<ImportDocumentFromUrlData, ThrowOnError>) => (options.client ?? client).post<ImportDocumentFromUrlResponses, ImportDocumentFromUrlErrors, ThrowOnError>({
+    url: '/api/documents/import-url',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * 按更新时间倒序分页列出当前用户的会话
@@ -384,12 +531,35 @@ export const deleteConversation = <ThrowOnError extends boolean = false>(options
 export const getConversation = <ThrowOnError extends boolean = false>(options: Options<GetConversationData, ThrowOnError>) => (options.client ?? client).get<GetConversationResponses, GetConversationErrors, ThrowOnError>({ url: '/api/conversations/{conversation_id}', ...options });
 
 /**
+ * Rename Conversation
+ */
+export const renameConversation = <ThrowOnError extends boolean = false>(options: Options<RenameConversationData, ThrowOnError>) => (options.client ?? client).patch<RenameConversationResponses, RenameConversationErrors, ThrowOnError>({
+    url: '/api/conversations/{conversation_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Submit Feedback
+ */
+export const submitFeedback = <ThrowOnError extends boolean = false>(options: Options<SubmitFeedbackData, ThrowOnError>) => (options.client ?? client).put<SubmitFeedbackResponses, SubmitFeedbackErrors, ThrowOnError>({
+    url: '/api/conversations/{conversation_id}/messages/{message_id}/feedback',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Stream Chat
  *
  * SSE 流式问答。
  *
- * 事件协议：message_start → query_route → agent_steps → citations → token...
- * → [verify_result] → message_end；任何阶段出错改 yield error。
+ * 事件协议见 ChatService.stream_answer；任何阶段出错改 yield error。
  * 前端用 @microsoft/fetch-event-source 接。
  */
 export const streamChat = <ThrowOnError extends boolean = false>(options: Options<StreamChatData, ThrowOnError, unknown>) => (options.client ?? client).sse.post<StreamChatResponses, StreamChatErrors, ThrowOnError>({

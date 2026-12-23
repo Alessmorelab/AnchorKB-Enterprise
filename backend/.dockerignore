@@ -1,0 +1,12 @@
+.venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+tests
+.env*
+data
+# 外部抓取的语料不随镜像分发
+app/evaluation/datasets/crawled_docs/*
+!app/evaluation/datasets/crawled_docs/manifest.json
+app/evaluation/datasets/enterprise_docs/*
+!app/evaluation/datasets/enterprise_docs/manifest.json

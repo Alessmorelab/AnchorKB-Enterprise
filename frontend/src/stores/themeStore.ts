@@ -1,33 +1,36 @@
 import { create } from 'zustand'
 
+export type ThemeMode = 'system' | 'light' | 'dark'
+
 const STORAGE_KEY = 'rag.ui.theme'
+const systemDark = window.matchMedia?.('(prefers-color-scheme: dark)')
 
 interface ThemeState {
+  mode: ThemeMode
   dark: boolean
-  setDark: (dark: boolean) => void
-  toggle: () => void
+  setMode: (mode: ThemeMode) => void
 }
 
-function loadInitial(): boolean {
-  const saved = localStorage.getItem(STORAGE_KEY)
-  if (saved === 'light') return false
-  return true
+function resolve(mode: ThemeMode): boolean {
+  const dark = mode === 'system' ? (systemDark?.matches ?? false) : mode === 'dark'
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  return dark
 }
+
+const saved = localStorage.getItem(STORAGE_KEY)
+const initial: ThemeMode = saved === 'dark' || saved === 'light' ? saved : 'system'
 
 export const useThemeStore = create<ThemeState>((set) => ({
-  dark: loadInitial(),
-  setDark: (dark) => {
-    localStorage.setItem(STORAGE_KEY, dark ? 'dark' : 'light')
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    set({ dark })
+  mode: initial,
+  dark: resolve(initial),
+  setMode: (mode) => {
+    if (mode === 'system') localStorage.removeItem(STORAGE_KEY)
+    else localStorage.setItem(STORAGE_KEY, mode)
+    set({ mode, dark: resolve(mode) })
   },
-  toggle: () =>
-    set((s) => {
-      const next = !s.dark
-      localStorage.setItem(STORAGE_KEY, next ? 'dark' : 'light')
-      document.documentElement.dataset.theme = next ? 'dark' : 'light'
-      return { dark: next }
-    }),
 }))
 
-document.documentElement.dataset.theme = loadInitial() ? 'dark' : 'light'
+systemDark?.addEventListener?.('change', () => {
+  const { mode, setMode } = useThemeStore.getState()
+  if (mode === 'system') setMode(mode)
+})

@@ -10,8 +10,10 @@ from app.core.scope import base_id
 from app.core.exceptions import ConflictError, NotFoundError
 from app.db.models import Document, DocumentChunk, KnowledgeFact as Fact
 from app.db.repositories.chunk_repo import _permission_where, _published
+from app.db.repositories.ingestion_task_repo import IngestionTaskRepository
 from app.db.session import AsyncSessionLocal
 from app.ingestion.knowledge import extract
+from app.services import audit
 
 # 多值关系（例如依赖、包含）允许同时成立。单值属性冲突进入审批。
 SINGLE = {
@@ -82,8 +84,13 @@ async def group(session, subject, relation, tags, include_doc=None):
     return (await session.scalars(stmt)).all()
 
 
-async def compile_document(document_id: UUID, *, publish=False, increment=False):
-    """只抽取新增切片。失败重试不会重复写入，旧版切片由 FK 自动清除。"""
+async def compile_document(
+    document_id: UUID, *, publish=False, increment=False, task_id: UUID | None = None
+):
+    """只抽取新增切片。失败重试不会重复写入，旧版切片由 FK 自动清除。
+
+    传入 task_id 时，文档发布与任务完成在同一事务提交，任务已被回收则放弃发布。
+    """
     async with AsyncSessionLocal() as session:
         doc = await session.get(Document, document_id)
         if not doc:
@@ -106,6 +113,9 @@ async def compile_document(document_id: UUID, *, publish=False, increment=False)
         doc = await session.get(Document, document_id, with_for_update=True)
         if not doc or doc.file_hash != digest:
             raise ConflictError("文档已更新，编译结果已丢弃")
+        tasks = IngestionTaskRepository(session)
+        if task_id and not await tasks.lock_running(task_id):
+            raise ConflictError("任务已被回收，编译结果已丢弃")
         remaining = set((await session.execute(missing)).scalars())
         await save_facts(session, doc, batch, remaining)
         if publish:
@@ -113,6 +123,8 @@ async def compile_document(document_id: UUID, *, publish=False, increment=False)
             doc.error_message = None
             if increment:
                 doc.version += 1
+        if task_id:
+            await tasks.mark_success(task_id)
 
 
 async def prepare_facts(rows, name):
@@ -214,6 +226,13 @@ async def review(
                 # 其他审核者必须基于新的对比内容重新确认。
                 other.revision += 1
         change(fact, "active", actor)
+    audit.record(
+        session,
+        "fact.review",
+        target_id=fact.id,
+        target_name=f"{fact.subject} {fact.relation} {fact.target}",
+        result={"accept": "采用", "reject": "驳回", "restore": "恢复"}[action],
+    )
     await session.commit()
     return {"state": fact.state, "revision": fact.revision}
 

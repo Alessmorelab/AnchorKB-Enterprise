@@ -1,0 +1,73 @@
+# 容器化部署整套应用，叠加在主 compose 之上：
+#   docker compose -f docker-compose.yml -f compose.app.yml up -d --build
+# 密钥与模型配置来自 .env；连接地址由这里覆盖为容器内地址。
+x-backend: &backend
+  image: rag-kb-backend
+  build: ./backend
+  restart: unless-stopped
+  # 日志按大小轮转，避免长期运行后写满磁盘
+  logging: &logging
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+  env_file: ${APP_ENV_FILE:-.env}
+  environment: &backend-env
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:-rag}@postgres:5432/${POSTGRES_DB:-rag_kb}
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND: redis://redis:6379/2
+    # API 与 Worker 共享文件卷。改用腾讯云 COS 时设为 false
+    DISK_STORAGE: ${COMPOSE_DISK_STORAGE:-true}
+  volumes:
+    - rag_kb_files:/var/lib/rag-kb
+
+services:
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      # 端口不对外发布，只有 web 能访问，且 web 会覆盖来源地址
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8100/api/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.celery_app", "worker", "-l", "info", "--concurrency=2"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.celery_app inspect ping -d celery@$$HOSTNAME --timeout 5"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 40s
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  web:
+    image: rag-kb-web
+    build: ./frontend
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-127.0.0.1}
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  rag_kb_files:

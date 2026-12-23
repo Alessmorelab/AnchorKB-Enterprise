@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import CurrentUser, CurrentAdmin, DbSession
 from app.core.exceptions import ConflictError, PermissionDeniedError, NotFoundError
 from app.db.models import Library, Membership, User
+from app.services import audit
 from app.services.library import authorize
 from app.services.permission_service import is_admin
 
@@ -54,6 +55,7 @@ async def create(payload: NewLibrary, admin: CurrentAdmin, session: DbSession):
     session.add(k)
     await session.flush()
     session.add(Membership(library_id=k.id, user_id=admin.id, role="owner"))
+    audit.record(session, "library.create", library_id=k.id, target_id=k.id, target_name=name)
     await session.commit()
     return {"id": k.id}
 
@@ -66,6 +68,13 @@ async def archive(
     if not k or kid == 1:
         raise ConflictError("默认库不可删除或库不存在")
     k.archived = not restore
+    audit.record(
+        session,
+        "library.restore" if restore else "library.archive",
+        library_id=kid,
+        target_id=kid,
+        target_name=k.name,
+    )
     await session.commit()
     return {"archived": k.archived}
 
@@ -99,8 +108,18 @@ async def grant(kid: int, payload: Grant, user: CurrentUser, session: DbSession)
         payload.role in ("owner", "manager") or old and old.role in ("owner", "manager")
     ):
         raise PermissionDeniedError()
+    old_role = old.role if old else None
     await session.merge(
         Membership(library_id=kid, user_id=target.id, role=payload.role)
+    )
+    audit.record(
+        session,
+        "library.member",
+        library_id=kid,
+        target_id=target.id,
+        target_name=target.username,
+        before=old_role,
+        after=payload.role,
     )
     await session.commit()
     return {"ok": True}
@@ -114,6 +133,15 @@ async def revoke(kid: int, uid: UUID, user: CurrentUser, session: DbSession):
         raise NotFoundError()
     if role != "owner" and m.role in ("owner", "manager"):
         raise PermissionDeniedError()
+    member = await session.get(User, uid)
+    audit.record(
+        session,
+        "library.member_remove",
+        library_id=kid,
+        target_id=uid,
+        target_name=member.username if member else None,
+        before=m.role,
+    )
     await session.delete(m)
     await session.commit()
     return {"ok": True}

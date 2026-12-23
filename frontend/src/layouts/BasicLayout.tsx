@@ -1,45 +1,53 @@
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Button, Result, Spin, Switch, Tooltip } from 'antd'
+import { Suspense, useEffect, useRef } from 'react'
+import { Link, Outlet, useLocation } from 'react-router-dom'
+import { Button, Result, Spin, Tooltip } from 'antd'
 import {
   ApartmentOutlined,
+  AuditOutlined,
+  BarChartOutlined,
   BookOutlined,
-  DashboardOutlined,
-  DatabaseOutlined,
+  CloudServerOutlined,
   ExperimentOutlined,
-  LineChartOutlined,
+  FileTextOutlined,
+  HistoryOutlined,
+  HomeOutlined,
+  LikeOutlined,
   LogoutOutlined,
   MessageOutlined,
-  MoonOutlined,
   SafetyOutlined,
   TeamOutlined,
 } from '@ant-design/icons'
+import { useQuery } from '@tanstack/react-query'
+import { BrandMark } from '@/components/BrandMark'
 import { LibraryControl } from '@/components/LibraryControl'
+import { feedbackKey } from '@/api/queryKeys'
 import { switchLibrary, useLibraries } from '@/api/workspace'
+import { listFeedback } from '@/client/sdk.gen'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
 
 interface NavItem {
   key: string
   label: string
   icon: React.ReactNode
+  badge?: number
 }
 
 const coreItems: NavItem[] = [
-  { key: '/', label: '工作台总览', icon: <DashboardOutlined /> },
-  { key: '/chat', label: '智能问答', icon: <MessageOutlined /> },
+  { key: '/', label: '首页', icon: <HomeOutlined /> },
+  { key: '/chat', label: '问答', icon: <MessageOutlined /> },
 ]
 
 const assetItems: NavItem[] = [
-  { key: '/documents', label: '知识库', icon: <DatabaseOutlined /> },
+  { key: '/documents', label: '文档', icon: <FileTextOutlined /> },
+  { key: '/knowledge', label: '词条', icon: <BookOutlined /> },
   { key: '/graph', label: '知识图谱', icon: <ApartmentOutlined /> },
-  { key: '/knowledge', label: 'Wiki 百科', icon: <BookOutlined /> },
 ]
 
-const qualityAdminItems: NavItem[] = [
-  { key: '/benchmark', label: '消融评测', icon: <LineChartOutlined /> },
-  { key: '/evaluation', label: '历史评测', icon: <ExperimentOutlined /> },
-  { key: '/users', label: '用户管理', icon: <TeamOutlined /> },
-  { key: '/roles', label: '角色管理', icon: <SafetyOutlined /> },
+const adminItems: NavItem[] = [
+  { key: '/users', label: '用户', icon: <TeamOutlined /> },
+  { key: '/roles', label: '角色', icon: <SafetyOutlined /> },
+  { key: '/audit', label: '操作日志', icon: <AuditOutlined /> },
+  { key: '/status', label: '系统状态', icon: <CloudServerOutlined /> },
 ]
 
 function isActive(pathname: string, key: string): boolean {
@@ -49,109 +57,130 @@ function isActive(pathname: string, key: string): boolean {
 
 export function BasicLayout() {
   const location = useLocation()
-  const navigate = useNavigate()
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
   const isAdmin = Boolean(user?.isAdmin)
-  const { dark, setDark } = useThemeStore()
-
   const { current, query } = useLibraries()
+
+  // 窄屏的导航横向滚动，让当前页始终可见
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    navRef.current
+      ?.querySelector('[aria-current]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [location.pathname, current])
+
+  const openFeedback = useQuery({
+    queryKey: [...feedbackKey, 'open-count'],
+    queryFn: async () =>
+      (await listFeedback({ query: { rating: 'down', resolved: false, page_size: 1 } })).data!
+        .total,
+    enabled: isAdmin && Boolean(current),
+    refetchInterval: 60_000,
+  })
+
   if (query.isLoading) return <Spin fullscreen />
+  if (query.isError) {
+    return (
+      <Result
+        status="warning"
+        title="暂时连不上服务"
+        subTitle={(query.error as Error).message}
+        extra={<Button onClick={() => query.refetch()}>重试</Button>}
+      />
+    )
+  }
   if (!current) {
     return (
       <Result
         status="403"
         title="当前知识库不可用"
+        subTitle="它可能已被归档，或你不再是成员。"
         extra={<Button onClick={() => switchLibrary(1)}>返回默认库</Button>}
       />
     )
   }
 
+  const qualityItems: NavItem[] = [
+    { key: '/usage', label: '用量', icon: <BarChartOutlined /> },
+    { key: '/feedback', label: '回答反馈', icon: <LikeOutlined />, badge: openFeedback.data },
+    { key: '/benchmark', label: '策略评测', icon: <ExperimentOutlined /> },
+    { key: '/evaluation', label: '历史评测', icon: <HistoryOutlined /> },
+  ]
+
   const handleLogout = () => {
     logout()
-    navigate('/login', { replace: true })
+    // 整页跳转：清空内存中的数据，也不把当前页面留给下一个登录者
+    window.location.assign('/login')
   }
 
-  const renderGroup = (title: string, items: NavItem[]) => (
-    <div key={title}>
-      <div className="obs-nav-group-label">{title}</div>
-      {items.map((item) => (
-        <Link
-          key={item.key}
-          to={item.key}
-          className={`obs-nav-link ${isActive(location.pathname, item.key) ? 'active' : ''}`}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </Link>
-      ))}
+  const renderGroup = (title: string | null, items: NavItem[]) => (
+    <div key={title ?? 'core'} className="obs-nav-group">
+      {title && <div className="obs-nav-group-label">{title}</div>}
+      {items.map((item) => {
+        const active = isActive(location.pathname, item.key)
+        return (
+          <Link
+            key={item.key}
+            to={item.key}
+            aria-current={active ? 'page' : undefined}
+            className={`obs-nav-link ${active ? 'active' : ''}`}
+          >
+            <span aria-hidden="true">{item.icon}</span>
+            <span>{item.label}</span>
+            {item.badge ? (
+              <span className="obs-nav-badge" aria-label={`${item.badge} 条待处理`}>
+                {item.badge > 99 ? '99+' : item.badge}
+              </span>
+            ) : null}
+          </Link>
+        )
+      })}
     </div>
   )
+
+  const name = user?.displayName || user?.username || '用户'
 
   return (
     <div className="obs-shell">
       <aside className="obs-sider">
-        <div className="obs-brand">
-          <span className="obs-brand-icon">⚓</span>
-          <span>企业级 AI 知识库</span>
-        </div>
+        <Link to="/" className="obs-brand">
+          <BrandMark size={26} />
+          <span>AnchorKB</span>
+        </Link>
+        <LibraryControl />
 
-        <nav className="obs-nav">
-          {renderGroup('核心入口', coreItems)}
-          {renderGroup('知识资产', assetItems)}
-          {isAdmin && renderGroup('质量验证', qualityAdminItems)}
+        <nav ref={navRef} className="obs-nav" aria-label="主导航">
+          {renderGroup(null, coreItems)}
+          {renderGroup('知识', assetItems)}
+          {isAdmin && renderGroup('运营', qualityItems)}
+          {isAdmin && renderGroup('管理', adminItems)}
         </nav>
 
-        <div className="obs-sider-footer">
-          <div className="obs-theme-row">
-            <span>
-              <MoonOutlined style={{ marginRight: 6 }} />
-              暗黑观测台
-            </span>
-            <Switch size="small" checked={dark} onChange={setDark} />
-          </div>
-
-          <div className="obs-account-card">
-            <div className="obs-account-avatar">
-              {(user?.displayName || user?.username || 'A').slice(0, 1).toUpperCase()}
+        <div className="obs-account">
+          <Link to="/account" className="obs-account-info" aria-label={`${name}，账号设置`}>
+            <span className="obs-avatar">{name.slice(0, 1).toUpperCase()}</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="obs-account-name">{name}</div>
+              <div className="obs-account-sub">{isAdmin ? '系统管理员' : '账号设置'}</div>
             </div>
-            <div className="obs-account-info">
-              <div className="obs-account-name">
-                {user?.displayName || user?.username || '用户'}
-              </div>
-              <div className="obs-account-sub">
-                {isAdmin ? '系统管理员' : '成员'} · {user?.username}
-              </div>
-            </div>
-            <Tooltip title="退出登录">
-              <Button
-                type="text"
-                size="small"
-                icon={<LogoutOutlined />}
-                onClick={handleLogout}
-              />
-            </Tooltip>
-          </div>
+          </Link>
+          <Tooltip title="退出登录">
+            <Button
+              type="text"
+              aria-label="退出登录"
+              icon={<LogoutOutlined />}
+              onClick={handleLogout}
+            />
+          </Tooltip>
         </div>
       </aside>
 
-      <div className="obs-main">
-        <header className="obs-topbar">
-          <LibraryControl />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className="obs-pill obs-pill-emerald">
-              <i className="obs-dot" /> 单库 PG16 运行中
-            </span>
-            <span className="obs-pill">
-              <DatabaseOutlined /> {query.data?.filter((k) => !k.archived).length ?? 1} 个知识库
-            </span>
-          </div>
-        </header>
-
-        <main className="obs-content">
+      <main className="obs-content">
+        <Suspense fallback={<Spin style={{ display: 'block', paddingTop: 80 }} />}>
           <Outlet />
-        </main>
-      </div>
+        </Suspense>
+      </main>
     </div>
   )
 }

@@ -1,6 +1,6 @@
 /**
  * 评测详情页：
- * - 顶部 6 张指标卡（4 项 RAGAS + 引用命中 + 拒答正确）+ 平均耗时
+ * - 顶部一行指标（4 项 RAGAS、引用命中、拒答正确、耗时）
  * - 中部筛选（仅看 Bad Case + 按归因筛）
  * - 下方 items 表格（点行展开 Drawer 查看 case 详情 + 编辑归因）
  */
@@ -10,19 +10,12 @@ import {
   Alert,
   App,
   Button,
-  Card,
-  Col,
   Drawer,
   Form,
   Input,
-  Row,
-  Space,
   Switch,
   Table,
-  Tag,
-  Typography,
 } from 'antd'
-import { ArrowLeftOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -38,7 +31,7 @@ import type {
   QueryRouteRead,
   VerifyResultRead,
 } from '@/client/types.gen'
-import { MetricsCard } from '@/components/MetricsCard'
+import { StatRow } from '@/components/StatRow'
 import { BadCaseCategorySelect } from '@/components/BadCaseCategorySelect'
 import { BAD_CASE_CATEGORY_LABELS } from '@/utils/badCaseCategory'
 import { CitationList } from '@/components/CitationList'
@@ -46,16 +39,23 @@ import { AgentStepsPanel } from '@/components/AgentStepsPanel'
 import { QueryRoutePanel } from '@/components/QueryRoutePanel'
 import { TraceIdPanel } from '@/components/TraceIdPanel'
 
-const { Paragraph, Text } = Typography
-
 function pct(v: number | null | undefined) {
   if (v === null || v === undefined) return '—'
   return `${(v * 100).toFixed(1)}%`
 }
 
-function boolTag(v: boolean | null | undefined) {
-  if (v === null || v === undefined) return <Tag>—</Tag>
-  return v ? <Tag color="success">是</Tag> : <Tag color="error">否</Tag>
+function seconds(ms: number | null | undefined) {
+  return ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`
+}
+
+function yesNo(v: boolean | null | undefined) {
+  return v == null ? '—' : v ? '是' : '否'
+}
+
+/** 只有“否”代表有问题的列才用红点。 */
+function passed(v: boolean | null | undefined) {
+  if (v == null) return '—'
+  return <span className={`obs-status ${v ? 'ok' : 'bad'}`}>{v ? '是' : '否'}</span>
 }
 
 export function EvaluationDetailPage() {
@@ -76,9 +76,9 @@ export function EvaluationDetailPage() {
   const [activeItem, setActiveItem] = useState<EvaluationItemRead | null>(null)
 
   const columns: ColumnsType<EvaluationItemRead> = [
-    { title: 'Case ID', dataIndex: 'case_id', width: 100 },
+    { title: '编号', dataIndex: 'case_id', width: 100 },
     {
-      title: 'Question',
+      title: '问题',
       dataIndex: 'question',
       ellipsis: true,
     },
@@ -86,58 +86,60 @@ export function EvaluationDetailPage() {
       title: '应拒答',
       dataIndex: 'should_refuse',
       width: 80,
-      render: boolTag,
+      render: yesNo,
     },
     {
       title: '实际拒答',
       dataIndex: 'actual_refused',
       width: 90,
-      render: boolTag,
+      render: yesNo,
     },
     {
       title: '拒答正确',
       dataIndex: 'refusal_correct',
       width: 90,
-      render: boolTag,
+      render: passed,
     },
     {
       title: '引用命中',
       dataIndex: 'citation_hit',
       width: 90,
-      render: boolTag,
+      render: passed,
     },
-    { title: 'Faith.', dataIndex: 'faithfulness', width: 80, render: pct },
-    { title: 'Rel.', dataIndex: 'answer_relevancy', width: 80, render: pct },
-    { title: 'Ctx P.', dataIndex: 'context_precision', width: 80, render: pct },
-    { title: 'Ctx R.', dataIndex: 'context_recall', width: 80, render: pct },
+    { title: '忠于原文', dataIndex: 'faithfulness', width: 80, render: pct },
+    { title: '切题', dataIndex: 'answer_relevancy', width: 80, render: pct },
+    { title: '检索精度', dataIndex: 'context_precision', width: 80, render: pct },
+    { title: '检索召回', dataIndex: 'context_recall', width: 80, render: pct },
     {
-      title: 'Bad Case',
+      title: '问题原因',
       width: 160,
       render: (_, record) => {
-        if (!record.is_bad_case) return <Tag>正常</Tag>
+        if (!record.is_bad_case) return <span className="obs-sec-note">无</span>
         const label = record.bad_case_category
           ? BAD_CASE_CATEGORY_LABELS[record.bad_case_category]
-          : '未归因'
-        return <Tag color="red">{label}</Tag>
+          : '未标记'
+        return <span className="obs-status bad">{label}</span>
       },
     },
   ]
 
   return (
     <div>
-      <Space style={{ marginBottom: 16 }}>
-        <Link to="/evaluation">
-          <Button icon={<ArrowLeftOutlined />}>返回列表</Button>
-        </Link>
-        <h2 style={{ margin: 0 }}>{run?.name ?? '加载中…'}</h2>
-        {run && (
-          <Text type="secondary">
-            评测集 {run.dataset_name}（{run.dataset_size} 条） · 状态 {run.status}
-            {run.status === 'running' &&
-              ` · 进度 ${run.progress_completed}/${run.progress_total}`}
-          </Text>
-        )}
-      </Space>
+      <Link to="/evaluation" className="obs-back">
+        返回历史评测
+      </Link>
+      <div className="obs-page-head">
+        <div className="obs-page-title">
+          <h1>{run?.name ?? '加载中'}</h1>
+          {run && (
+            <span>
+              评测集 {run.dataset_name}，{run.dataset_size} 题
+              {run.status === 'running' &&
+                `，正在运行 ${run.progress_completed}/${run.progress_total}`}
+            </span>
+          )}
+        </div>
+      </div>
 
       {run?.status === 'failed' && (
         <Alert
@@ -149,65 +151,43 @@ export function EvaluationDetailPage() {
         />
       )}
 
-      <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-        <Col xs={12} md={6}>
-          <MetricsCard label="Faithfulness" value={run?.faithfulness} hint="答案被引用片段支撑的程度（RAGAS）" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard label="Answer Relevancy" value={run?.answer_relevancy} hint="回答与问题的相关性（RAGAS）" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard label="Context Precision" value={run?.context_precision} hint="召回上下文与参考答案的精度（RAGAS）" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard label="Context Recall" value={run?.context_recall} hint="参考答案的关键信息被召回的覆盖度（RAGAS）" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard label="引用命中率" value={run?.citation_hit_rate} hint="actual citations 命中期望文档名 / 关键词；拒答 case 不计入" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard label="拒答正确率" value={run?.refusal_accuracy} hint="actual_refused 与 should_refuse 一致的比例" />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard
-            label="平均耗时"
-            value={run?.avg_latency_ms}
-            passthrough
-            suffix=" ms"
-            hint="单 case 端到端耗时均值"
-          />
-        </Col>
-        <Col xs={12} md={6}>
-          <MetricsCard
-            label="首 token 延迟"
-            value={run?.avg_first_token_latency_ms}
-            passthrough
-            suffix=" ms"
-            hint="从请求开始到 LLM 吐出第一个 token 的时间；拒答 case 不计入"
-          />
-        </Col>
-      </Row>
+      <StatRow
+        items={[
+          { label: '忠于原文', value: pct(run?.faithfulness), sub: '回答有引用支撑' },
+          { label: '切题程度', value: pct(run?.answer_relevancy), sub: '回答与问题相关' },
+          { label: '检索精度', value: pct(run?.context_precision), sub: '检索到的内容有用' },
+          { label: '检索召回', value: pct(run?.context_recall), sub: '关键信息被检索到' },
+          { label: '引用命中', value: pct(run?.citation_hit_rate), sub: '不含拒答的题' },
+          { label: '拒答正确', value: pct(run?.refusal_accuracy), sub: '该拒答时才拒答' },
+          { label: '平均耗时', value: seconds(run?.avg_latency_ms) },
+          {
+            label: '首字延迟',
+            value: seconds(run?.avg_first_token_latency_ms),
+            sub: '不含拒答的题',
+          },
+        ]}
+      />
 
-      <Card size="small" style={{ marginBottom: 16 }}>
-        <Space wrap>
-          <span>仅看 Bad Case：</span>
+      <div className="obs-toolbar">
+        <label>
           <Switch
+            size="small"
             checked={badCaseOnly}
             onChange={(v) => {
               setBadCaseOnly(v)
               setPage(1)
             }}
-          />
-          <span style={{ marginLeft: 16 }}>归因类别：</span>
-          <BadCaseCategorySelect
-            value={category}
-            onChange={(v) => {
-              setCategory(v)
-              setPage(1)
-            }}
-          />
-        </Space>
-      </Card>
+          />{' '}
+          只看有问题的题
+        </label>
+        <BadCaseCategorySelect
+          value={category}
+          onChange={(v) => {
+            setCategory(v)
+            setPage(1)
+          }}
+        />
+      </div>
 
       <Table
         rowKey="id"
@@ -267,111 +247,78 @@ function ItemDetailDrawer({
     <Drawer
       open={Boolean(item)}
       onClose={onClose}
-      title={item ? `Case ${item.case_id}` : ''}
-      width={720}
+      title={item ? `题目 ${item.case_id}` : ''}
+      size={720}
       destroyOnHidden
     >
       {item && (
         <div>
-          <Card size="small" title="问题" style={{ marginBottom: 12 }}>
-            <Paragraph style={{ marginBottom: 8 }}>{item.question}</Paragraph>
-            <Space wrap>
-              {(item.tags ?? []).map((t) => (
-                <Tag key={t}>{t}</Tag>
-              ))}
-              {item.should_refuse && <Tag color="orange">应拒答</Tag>}
-            </Space>
-          </Card>
+          <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 600 }}>{item.question}</h2>
+          <div className="obs-sec-note">
+            {[item.should_refuse && '应当拒答', ...(item.tags ?? [])].filter(Boolean).join('，')}
+          </div>
 
-          <Card size="small" title="期望答案" style={{ marginBottom: 12 }}>
-            <Paragraph>{item.expected_answer || '—'}</Paragraph>
-            <Space wrap size={4}>
-              <Text type="secondary">期望文档：</Text>
-              {(item.expected_document_names ?? []).length === 0 ? (
-                <Text type="secondary">—</Text>
-              ) : (
-                (item.expected_document_names ?? []).map((n) => <Tag key={n}>{n}</Tag>)
-              )}
-            </Space>
-            <br />
-            <Space wrap size={4}>
-              <Text type="secondary">关键词：</Text>
-              {(item.expected_keywords ?? []).length === 0 ? (
-                <Text type="secondary">—</Text>
-              ) : (
-                (item.expected_keywords ?? []).map((k) => (
-                  <Tag color="blue" key={k}>
-                    {k}
-                  </Tag>
-                ))
-              )}
-            </Space>
-          </Card>
+          <section className="obs-section">
+            <h3 className="obs-sec-title">标准答案</h3>
+            <p>{item.expected_answer || '无'}</p>
+            <dl className="obs-facts">
+              <dt>应引用的文档</dt>
+              <dd>{(item.expected_document_names ?? []).join('、') || '无'}</dd>
+              <dt>应出现的关键词</dt>
+              <dd>{(item.expected_keywords ?? []).join('、') || '无'}</dd>
+            </dl>
+          </section>
 
-          <Card size="small" title="实际回答" style={{ marginBottom: 12 }}>
+          <section className="obs-section">
+            <h3 className="obs-sec-title">实际回答</h3>
             {item.error_message ? (
-              <Alert type="error" message="执行异常" description={item.error_message} />
+              <Alert type="error" title="运行出错" description={item.error_message} />
             ) : (
-              <>
-                {item.actual_refused && <Tag color="orange">已拒答</Tag>}
-                <Paragraph style={{ whiteSpace: 'pre-wrap' }}>
-                  {item.actual_answer || '—'}
-                </Paragraph>
-              </>
+              <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>{item.actual_answer || '无'}</p>
             )}
-            {queryRoute && <QueryRoutePanel queryRoute={queryRoute} />}
             {agentSteps && agentSteps.length > 0 && <AgentStepsPanel steps={agentSteps} />}
-            {citations.length > 0 && (
-              <CitationList citations={citations} messageId={item.id} />
-            )}
-            <TraceIdPanel traceId={item.trace_id} />
-            <Space size={12} style={{ marginTop: 8 }} wrap>
-              <Text type="secondary">端到端：{item.latency_ms} ms</Text>
-              <Text type="secondary">
-                首 token：
-                {item.first_token_latency_ms !== null && item.first_token_latency_ms !== undefined
-                  ? `${item.first_token_latency_ms} ms`
-                  : '—'}
-              </Text>
+            {queryRoute && <QueryRoutePanel queryRoute={queryRoute} />}
+            <div className="obs-msg-meta" style={{ marginBottom: 12 }}>
+              {item.actual_refused && <span className="warn">已拒答</span>}
               {verifyResult && (
-                <Tag color={verifyResult.verified ? 'success' : 'error'}>
-                  {verifyResult.verified ? '校验通过' : '校验未通过'}
+                <span className={verifyResult.verified ? 'ok' : 'warn'}>
+                  {verifyResult.verified ? '已逐句核验' : '核验未通过'}
                   {verifyResult.reason ? `：${verifyResult.reason}` : ''}
-                </Tag>
+                </span>
               )}
-            </Space>
-          </Card>
+              <span>总耗时 {seconds(item.latency_ms)}</span>
+              <span>首字 {seconds(item.first_token_latency_ms)}</span>
+              <TraceIdPanel traceId={item.trace_id} />
+            </div>
+            <CitationList citations={citations} />
+          </section>
 
-          <Card size="small" title="指标与归因">
-            <Row gutter={[8, 8]} style={{ marginBottom: 12 }}>
-              <Col span={12}>
-                <Text type="secondary">Faithfulness：</Text>
-                <Text>{pct(item.faithfulness)}</Text>
-              </Col>
-              <Col span={12}>
-                <Text type="secondary">Answer Relevancy：</Text>
-                <Text>{pct(item.answer_relevancy)}</Text>
-              </Col>
-              <Col span={12}>
-                <Text type="secondary">Context Precision：</Text>
-                <Text>{pct(item.context_precision)}</Text>
-              </Col>
-              <Col span={12}>
-                <Text type="secondary">Context Recall：</Text>
-                <Text>{pct(item.context_recall)}</Text>
-              </Col>
-              <Col span={12}>
-                <Text type="secondary">引用命中：</Text>
-                {boolTag(item.citation_hit)}
-              </Col>
-              <Col span={12}>
-                <Text type="secondary">拒答正确：</Text>
-                {boolTag(item.refusal_correct)}
-              </Col>
-            </Row>
+          <section className="obs-section">
+            <h3 className="obs-sec-title" style={{ marginBottom: 12 }}>
+              得分
+            </h3>
+            <dl className="obs-facts">
+              <dt>忠于原文</dt>
+              <dd>{pct(item.faithfulness)}</dd>
+              <dt>切题程度</dt>
+              <dd>{pct(item.answer_relevancy)}</dd>
+              <dt>检索精度</dt>
+              <dd>{pct(item.context_precision)}</dd>
+              <dt>检索召回</dt>
+              <dd>{pct(item.context_recall)}</dd>
+              <dt>引用命中</dt>
+              <dd>{passed(item.citation_hit)}</dd>
+              <dt>拒答正确</dt>
+              <dd>{passed(item.refusal_correct)}</dd>
+            </dl>
+          </section>
 
+          <section className="obs-section">
+            <h3 className="obs-sec-title" style={{ marginBottom: 12 }}>
+              标记问题
+            </h3>
             <Form layout="vertical">
-              <Form.Item label="是 Bad Case">
+              <Form.Item label="这道题有问题">
                 <Switch
                   checked={editedIsBadCase}
                   onChange={(v) => {
@@ -380,7 +327,7 @@ function ItemDetailDrawer({
                   }}
                 />
               </Form.Item>
-              <Form.Item label="归因类别">
+              <Form.Item label="原因">
                 <BadCaseCategorySelect
                   value={editedCategory}
                   onChange={(v) => {
@@ -409,13 +356,13 @@ function ItemDetailDrawer({
                       bad_case_note: note || null,
                     },
                   })
-                  message.success('已更新归因')
+                  message.success('已保存')
                 }}
               >
-                保存归因
+                保存
               </Button>
             </Form>
-          </Card>
+          </section>
         </div>
       )}
     </Drawer>

@@ -12,6 +12,11 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.config import settings
 
 
+def content_hash(content: str) -> str:
+    """切片指纹，与 document_chunks.chunk_hash（32 位）对应。"""
+    return hashlib.md5(content.encode("utf-8")).hexdigest()
+
+
 def _build_splitter() -> RecursiveCharacterTextSplitter:
     return RecursiveCharacterTextSplitter(
         chunk_size=settings.chunk_size,
@@ -40,8 +45,6 @@ def split(documents: list[Document]) -> list[Document]:
                 chunk.metadata["section_path"] = heading
         # chunk_index 用于排序与定位；chunk_hash 给后续增量索引比对
         chunk.metadata["chunk_index"] = index
-        chunk.metadata["chunk_hash"] = hashlib.md5(
-            chunk.page_content.encode("utf-8")
-        ).hexdigest()
+        chunk.metadata["chunk_hash"] = content_hash(chunk.page_content)
 
     return chunks

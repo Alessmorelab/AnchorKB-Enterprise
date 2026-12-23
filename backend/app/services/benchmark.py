@@ -16,6 +16,7 @@ from app.db.models import Experiment, Document, KnowledgeFact, DocumentChunk, Al
 from app.db.session import AsyncSessionLocal
 from app.evaluation.dataset import load_dataset, DATASETS_DIR
 from app.services.chat_service import ChatService
+from app.services.run_liveness import keep_alive
 from app.llm.models import get_judge
 
 MODES = ("vector", "hybrid", "graph", "agent")
@@ -57,6 +58,7 @@ CORPORA = {
     "smoke": "demo_docs",
     "listed_company": "listed_company_docs",
     "agent_hard": "listed_company_docs",
+    "scope_math": "listed_company_docs",
     "enterprise_standard": "enterprise_docs",
     "complex_crawled": "crawled_docs",
 }
@@ -241,11 +243,7 @@ async def score(session, case, mode, judge):
                 correct, judge_reason = await grade(case, answer.answer)
             except Exception as exc:
                 judge_error = type(exc).__name__
-    failed = bool(
-        answer.error_message
-        or answer.verify_result
-        and answer.verify_result.reason == "核验服务暂时不可用"
-    )
+    failed = bool(answer.error_message)
     if failed and not case.should_refuse:
         recall = 0
         doc_recall = 0
@@ -302,6 +300,11 @@ async def score(session, case, mode, judge):
 
 async def run_experiment(kid, eid):
     base_id.set(kid)
+    async with keep_alive(eid):
+        await _run_experiment(eid)
+
+
+async def _run_experiment(eid):
     async with AsyncSessionLocal() as session:
         exp = await session.get(Experiment, eid)
         data = dict(exp.details)

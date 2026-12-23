@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -42,6 +43,8 @@ class Settings(BaseSettings):
 
     app_name: str = "rag-knowledge-base"
     log_level: str = "INFO"
+    # text 便于直接阅读，json 供日志平台采集
+    log_format: Literal["text", "json"] = "text"
 
     # 逗号分隔的前端来源；通过 cors_origin_list 拿到拆分后的列表
     # 之所以用 str 而不是 list[str]：pydantic-settings 对 list 默认按 JSON 解析，
@@ -81,6 +84,14 @@ class Settings(BaseSettings):
     upload_max_size_mb: int = 50
     chunk_size: int = 600
     chunk_overlap: int = 60
+
+    # ===== 入库任务回收 =====
+    # 运行中任务的心跳间隔，以及多久没有心跳视为 Worker 已中断
+    ingestion_heartbeat_seconds: int = Field(default=20, ge=1)
+    ingestion_stale_seconds: int = Field(default=300, ge=60)
+    # 排队上限，批量导入时排队可能较久，所以放宽
+    ingestion_queue_timeout_seconds: int = Field(default=7200, ge=60)
+    ingestion_recovery_interval_seconds: int = Field(default=60, ge=5)
 
     # ===== Chat 模型（DashScope OpenAI 兼容协议）=====
     # 默认与 embedding 同 base_url，方便使用
@@ -133,6 +144,8 @@ class Settings(BaseSettings):
     # ===== 答案校验（第 8 章）=====
     # 关掉后跳过 verify_answer 调用，方便对比有/无引用支撑校验的效果
     verify_answer_enabled: bool = True
+    # 核验完成前先向页面推送草稿（标注“核验中”）。关闭后仅显示通过核验的回答
+    stream_draft_enabled: bool = True
 
     # ===== LangSmith 可观测性 =====
     # 关掉后 @traceable / LangChain 自动 trace 全部降级为 no-op，trace_id 返回 None
@@ -172,6 +185,30 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     # 单用户每分钟最大写请求数（chat / 上传 / 重新索引共用一个窗口）
     rate_limit_per_minute: int = 60
+    # 同一来源对同一账号每分钟最多尝试登录的次数；同一来源的总次数为其 5 倍
+    login_rate_limit_per_minute: int = Field(default=10, ge=1)
+    # 每人每天最多提问次数，0 表示不限。按 business_timezone 的零点重新计算
+    daily_question_limit: int = Field(default=0, ge=0)
+    business_timezone: str = "Asia/Shanghai"
+
+    # ===== 数据保留 =====
+    # 超过天数的记录每天清理一次，0 表示永久保留
+    trace_retention_days: int = Field(default=0, ge=0)
+    audit_retention_days: int = Field(default=0, ge=0)
+    conversation_retention_days: int = Field(default=0, ge=0)
+
+    # ===== 数据库连接池（每个 API 或 Worker 进程）=====
+    db_pool_size: int = Field(default=10, ge=1)
+    db_max_overflow: int = Field(default=10, ge=0)
+
+    # ===== MCP =====
+    # 允许访问 /mcp 的域名，逗号分隔。本机地址始终允许；经 Nginx 对外提供时必须填写，
+    # 否则 MCP SDK 的 Host 校验会返回 421
+    mcp_allowed_hosts: str = ""
+
+    @property
+    def mcp_allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.mcp_allowed_hosts.split(",") if h.strip()]
 
     @property
     def effective_rerank_api_key(self) -> str:

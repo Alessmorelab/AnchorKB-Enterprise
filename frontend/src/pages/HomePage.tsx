@@ -1,37 +1,27 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Input, Select, Spin, Tag } from 'antd'
-import { Link } from 'react-router-dom'
-import {
-  ApartmentOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  CompassOutlined,
-  DatabaseOutlined,
-  FileSearchOutlined,
-  FileTextOutlined,
-  FilterOutlined,
-  LineChartOutlined,
-  MessageOutlined,
-  ReloadOutlined,
-  SafetyCertificateOutlined,
-  SearchOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons'
+import { Alert, Button, Drawer, Input, Skeleton } from 'antd'
+import { Link, useNavigate } from 'react-router-dom'
+import { ArrowUpOutlined } from '@ant-design/icons'
+import { conversationsQueryKey } from '@/api/queryKeys'
 import { api, modes, useLibraries } from '@/api/workspace'
+import { DocStatus } from '@/components/DocStatus'
 import { EvidenceButton } from '@/components/Evidence'
-import { listDocuments, listFacts } from '@/client/sdk.gen'
+import { StatRow } from '@/components/StatRow'
+import VerificationReport, {
+  type Recalculation,
+  type Verification,
+} from '@/components/VerificationReport'
+import { listConversations, listDocuments, listFacts } from '@/client/sdk.gen'
 import { useAuthStore } from '@/stores/authStore'
+import { formatTime } from '@/utils/format'
 
-type Stats = {
-  n: number
+type Score = {
   recall?: number | null
   accuracy?: number | null
   mrr?: number | null
   refusal?: number | null
   latency: number | null
-  p95: number | null
-  tokens: number | null
 }
 type Hit = { id: string; doc: string; rank: number; sources: string[]; score: number }
 type Stage = { name: string; ms: number; hits: Hit[]; error?: boolean }
@@ -51,10 +41,8 @@ type Trace = {
   output: number
   stages: Stage[]
   selected?: string[]
-  verification?: {
-    checks: { index: number; supported: boolean; reason: string }[]
-    missing: string[]
-  }
+  verification?: Verification
+  numbers?: Recalculation
 }
 type Overview = {
   local: boolean
@@ -64,8 +52,9 @@ type Overview = {
   edges: number
   entities: number
   wiki: number
-  stats: Stats
-  modes: Record<string, Stats>
+  latency: number | null
+  p95: number | null
+  modes: Record<string, number>
   daily: { date: string; count: number; tokens: number }[]
   tokens: number
   costs: number | null
@@ -85,17 +74,11 @@ type ExperimentsResp = {
     paired?: boolean
     limit: number
     total: number
-    summary: Record<string, Stats>
+    summary: Record<string, Score>
   }[]
 }
 
 const TIERS = ['vector', 'hybrid', 'graph', 'agent'] as const
-const TIER_LABELS: Record<string, string> = {
-  vector: '纯向量检索',
-  hybrid: '混合检索',
-  graph: '图谱增强',
-  agent: '智能体检索',
-}
 const STAGE_LABELS: Record<string, string> = {
   normalize_query: '上下文改写',
   route_query: '意图路由',
@@ -105,6 +88,7 @@ const STAGE_LABELS: Record<string, string> = {
   rerank: '重排',
   expand: '上下文补充',
   judge_context: '上下文判定',
+  recalculate: '数值重算',
   refuse: '拒答',
   generate: '生成',
   verify: '逐句核验',
@@ -112,7 +96,7 @@ const STAGE_LABELS: Record<string, string> = {
   vector: '向量',
   keyword: '正文',
   title: '标题',
-  graph: '图谱与 Wiki',
+  graph: '图谱与词条',
 }
 
 function fmtSec(ms: number | null | undefined) {
@@ -126,166 +110,62 @@ function fmtTokens(n: number) {
   return String(n)
 }
 
-function Sparkline({ values, color }: { values: number[]; color: string }) {
-  const safe = values.length >= 2 ? values : [0, ...values, 0]
-  const max = Math.max(1, ...safe)
-  const w = 220
-  const h = 30
-  const pts = safe.map((v, i) => {
-    const x = (i / Math.max(1, safe.length - 1)) * w
-    const y = h - 3 - (v / max) * (h - 6)
-    return `${x.toFixed(1)},${y.toFixed(1)}`
-  })
-  const area = `0,${h} ${pts.join(' ')} ${w},${h}`
-  const gradId = `sp-${color.replace('#', '')}`
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 28, marginTop: 6 }}>
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.32" />
-          <stop offset="100%" stopColor={color} stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
-      <polygon points={area} fill={`url(#${gradId})`} />
-      <polyline points={pts.join(' ')} fill="none" stroke={color} strokeWidth="1.8" />
-    </svg>
-  )
+function pct(v: number | null | undefined) {
+  return v == null ? '—' : `${(v * 100).toFixed(1)}%`
 }
 
-function RadialGauge({ score }: { score: number }) {
-  const r = 34
-  const c = 2 * Math.PI * r
-  const clamped = Math.max(0, Math.min(100, score))
-  const offset = c * (1 - clamped / 100)
-  return (
-    <svg width="86" height="86" viewBox="0 0 86 86" style={{ flexShrink: 0 }}>
-      <circle cx="43" cy="43" r={r} fill="none" stroke="var(--obs-surface-2)" strokeWidth="7" />
-      <circle
-        cx="43"
-        cy="43"
-        r={r}
-        fill="none"
-        stroke="var(--obs-emerald)"
-        strokeWidth="7"
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={offset}
-        transform="rotate(-90 43 43)"
-      />
-      <text
-        x="43"
-        y="42"
-        textAnchor="middle"
-        fill="var(--obs-text-strong)"
-        fontSize="17"
-        fontWeight="700"
-      >
-        {clamped.toFixed(1)}
-      </text>
-      <text x="43" y="57" textAnchor="middle" fill="var(--obs-muted)" fontSize="10">
-        综合分
-      </text>
-    </svg>
-  )
-}
-
-function MiniGraph({ center, neighbors }: { center: string; neighbors: string[] }) {
-  const palette = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899']
-  const shown = neighbors.slice(0, 10)
-  return (
-    <div className="obs-graph-canvas" style={{ height: 186 }}>
-      <svg viewBox="0 0 360 186" style={{ width: '100%', height: '100%' }}>
-        {shown.map((name, idx) => {
-          const angle = (idx / Math.max(1, shown.length)) * Math.PI * 2 - Math.PI / 2
-          const rx = idx % 2 === 0 ? 118 : 78
-          const ry = idx % 2 === 0 ? 66 : 48
-          const x = 180 + Math.cos(angle) * rx
-          const y = 93 + Math.sin(angle) * ry
-          const color = palette[idx % palette.length]
-          return (
-            <g key={name + idx}>
-              <line
-                x1="180"
-                y1="93"
-                x2={x}
-                y2={y}
-                stroke="rgba(16,185,129,0.4)"
-                strokeWidth="1.2"
-                strokeDasharray="3 3"
-              />
-              <circle cx={x} cy={y} r={idx % 2 === 0 ? 9 : 7} fill={color} opacity="0.88" />
-              <title>{name}</title>
-            </g>
-          )
-        })}
-        <circle cx="180" cy="93" r="17" fill="#2563eb" stroke="#93c5fd" strokeWidth="2.5" />
-        <text x="180" y="128" textAnchor="middle" fill="var(--obs-text)" fontSize="11" fontWeight="600">
-          {center.length > 14 ? center.slice(0, 13) + '…' : center}
-        </text>
-      </svg>
-    </div>
-  )
+function traceStatus(row: Trace): { tone: string; label: string } {
+  if (row.status !== 'ok') {
+    return row.status === 'error'
+      ? { tone: 'bad', label: '出错' }
+      : { tone: '', label: row.status === 'revoked' ? '权限变更' : '已中断' }
+  }
+  return row.refused ? { tone: 'warn', label: '没有依据' } : { tone: 'ok', label: '已回答' }
 }
 
 function InspectDrawer({ row, close }: { row: Trace; close: () => void }) {
   const [filter, setFilter] = useState('')
   return (
-    <Drawer title="检索透视 · 阶段候选与逐句核验" size="large" open onClose={close}>
-      <h3 style={{ marginTop: 0 }}>{row.question}</h3>
-      <p style={{ color: 'var(--obs-muted)', fontSize: 13 }}>
-        {modes[row.mode] || row.mode} · 路由 {row.route || 'original'} · 耗时 {row.latency} ms ·
-        首次输出 {row.first_ms ?? '—'} ms · Token {row.input}/{row.output}
-        {row.cache ? ' · 命中缓存' : ''}
+    <Drawer title="这次提问的处理过程" size="large" open onClose={close}>
+      <h2 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 600 }}>{row.question}</h2>
+      <p className="obs-sec-note" style={{ marginTop: 0 }}>
+        {modes[row.mode] || row.mode}，总耗时 {fmtSec(row.latency)}，首次输出 {fmtSec(row.first_ms)}
+        ，Token 输入 {row.input} 输出 {row.output}
+        {row.cache ? '，来自缓存' : ''}
       </p>
       <Input.Search
         allowClear
-        placeholder="输入切片 ID，追踪各阶段排名与落选位置"
+        placeholder="按片段 ID 查它在每一步的排名"
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
-        style={{ marginBottom: 14 }}
+        style={{ margin: '8px 0' }}
       />
       {row.stages.map((st, i) => {
         const hits = st.hits.filter((h) => h.id.includes(filter.trim()))
         return (
-          <div
-            key={i}
-            style={{
-              padding: '10px 0',
-              borderBottom: '1px solid var(--obs-border)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-              <strong>
+          <div key={i} style={{ padding: '10px 0', borderBottom: '1px solid var(--obs-border)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--obs-text-strong)' }}>
                 {STAGE_LABELS[st.name] || st.name}
-                {st.error ? ' · 已降级' : ''}
-              </strong>
-              <span style={{ color: 'var(--obs-muted)' }}>{st.ms} ms</span>
+                {st.error && <span style={{ color: 'var(--obs-red)' }}>（失败，已跳过）</span>}
+              </span>
+              <span className="obs-sec-note">{fmtSec(st.ms)}</span>
             </div>
             {st.hits.length > 0 && (
-              <details open={!!filter} style={{ marginTop: 6 }}>
-                <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--obs-muted)' }}>
+              <details className="obs-disclosure" open={!!filter}>
+                <summary>
                   {filter ? `${hits.length} / ` : ''}
                   {st.hits.length} 条候选
                 </summary>
                 {hits.map((h) => (
-                  <div
-                    key={h.id}
-                    style={{
-                      padding: '6px 8px',
-                      marginTop: 6,
-                      borderRadius: 6,
-                      background: 'var(--obs-surface-2)',
-                      fontSize: 12,
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 8,
-                    }}
-                  >
-                    <div>
-                      #{h.rank} · {h.sources.join(' + ')} · {h.score}{' '}
-                      {row.selected?.includes(h.id) && <Tag color="green">入选</Tag>}
-                    </div>
+                  <div key={h.id} className="obs-line">
+                    <span>
+                      第 {h.rank} 名，{h.sources.map((x) => STAGE_LABELS[x] ?? x).join('、')}，得分{' '}
+                      {h.score}
+                      {row.selected?.includes(h.id) && (
+                        <span style={{ color: 'var(--obs-ok)' }}>，已采用</span>
+                      )}
+                    </span>
                     <EvidenceButton chunkId={h.id} documentId={h.doc} />
                   </div>
                 ))}
@@ -294,21 +174,38 @@ function InspectDrawer({ row, close }: { row: Trace; close: () => void }) {
           </div>
         )
       })}
-      {row.verification && (
-        <div style={{ marginTop: 16 }}>
-          <h4>逐句核验</h4>
-          {row.verification.checks.map((c) => (
-            <p key={c.index} style={{ fontSize: 13 }}>
-              <Tag color={c.supported ? 'green' : 'red'}>第 {c.index} 句</Tag>
-              {c.reason}
-            </p>
-          ))}
-          {row.verification.missing.map((m) => (
-            <Alert key={m} type="warning" title={`未覆盖 · ${m}`} style={{ marginBottom: 6 }} />
-          ))}
-        </div>
-      )}
+      <VerificationReport verification={row.verification} numbers={row.numbers} />
     </Drawer>
+  )
+}
+
+function AskBox() {
+  const navigate = useNavigate()
+  const [question, setQuestion] = useState('')
+  return (
+    <form
+      className="obs-ask"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (question.trim()) navigate('/chat', { state: { question: question.trim() } })
+      }}
+    >
+      <input
+        aria-label="问题"
+        placeholder="问点什么，比如“出差住宿能报多少”"
+        maxLength={4000}
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+      />
+      <Button
+        type="primary"
+        htmlType="submit"
+        className="obs-round"
+        aria-label="提问"
+        icon={<ArrowUpOutlined />}
+        disabled={!question.trim()}
+      />
+    </form>
   )
 }
 
@@ -316,7 +213,6 @@ export function HomePage() {
   const { current } = useLibraries()
   const admin = useAuthStore((s) => Boolean(s.user?.isAdmin))
   const [chosen, setChosen] = useState<Trace>()
-  const [qualityTier, setQualityTier] = useState<(typeof TIERS)[number]>('agent')
 
   const overviewQuery = useQuery({
     queryKey: ['ops', 'overview'],
@@ -338,17 +234,19 @@ export function HomePage() {
     queryFn: async () => (await listDocuments({ query: { page: 1, page_size: 5 } })).data!,
   })
 
+  const conversationsQuery = useQuery({
+    queryKey: [...conversationsQueryKey, 'home'],
+    queryFn: async () => (await listConversations({ query: { page: 1, page_size: 20 } })).data!,
+    enabled: !admin,
+  })
+  const conversations = (conversationsQuery.data?.items ?? [])
+    .filter((c) => c.message_count > 0)
+    .slice(0, 6)
+
   const graphQuery = useQuery({
     queryKey: ['knowledge', 'overview-center'],
     queryFn: () => api<{ nodes: [string, number][] }>('knowledge/graph'),
     refetchInterval: 30000,
-  })
-  const center = graphQuery.data?.nodes[0]?.[0]
-  const factsQuery = useQuery({
-    queryKey: ['knowledge', 'home-preview', center],
-    enabled: !!center,
-    queryFn: async () =>
-      (await listFacts({ query: { page: 1, state: 'active', topic: center } })).data!,
   })
 
   const pendingQuery = useQuery({
@@ -362,462 +260,260 @@ export function HomePage() {
     [expQuery.data],
   )
 
-  const graphPreview = useMemo(() => {
-    const items = factsQuery.data?.items ?? []
-    const edges = items.filter((f) => f.relation !== '摘录')
-    const neighbors = [
-      ...new Set(
-        edges
-          .filter((f) => f.subject === center || f.target === center)
-          .map((f) => (f.subject === center ? f.target : f.subject)),
-      ),
-    ]
-    return { center: center ?? current?.name ?? '知识图谱', neighbors }
-  }, [factsQuery.data, current?.name, center])
-
   if (overviewQuery.isError) {
     return (
       <Alert
         type="error"
-        title="工作台遥测数据加载失败"
+        title="首页数据加载失败"
         action={<Button onClick={() => overviewQuery.refetch()}>重试</Button>}
       />
     )
   }
   const d = overviewQuery.data
-  if (!d) return <Spin />
+  if (!d) return <Skeleton active paragraph={{ rows: 8 }} />
 
-  const evalCount = latestCompleted
-    ? TIERS.reduce((sum, t) => sum + (latestCompleted.summary?.[t]?.n ?? 0), 0)
-    : 0
-  const answerRate = d.completed ? (((d.completed - d.refused) / d.completed) * 100).toFixed(1) : null
-  const tierSummary = latestCompleted?.summary?.[qualityTier]
-  const accuracyVal = tierSummary?.accuracy == null ? null : tierSummary.accuracy * 100
-  const recallVal = tierSummary?.recall == null ? null : tierSummary.recall * 100
-  const mrrVal = tierSummary?.mrr == null ? null : tierSummary.mrr * 100
-  const refusalVal = tierSummary?.refusal == null ? null : tierSummary.refusal * 100
-  const compositeScore =
-    recallVal != null && mrrVal != null && refusalVal != null
-      ? accuracyVal != null
-        ? accuracyVal * 0.45 + recallVal * 0.25 + mrrVal * 0.15 + refusalVal * 0.15
-        : recallVal * 0.45 + mrrVal * 0.35 + refusalVal * 0.2
-      : null
-
-  const pipelineStages = [
-    { name: '权限门禁', sub: 'SQL 行级隔离', icon: <SafetyCertificateOutlined />, color: '#3b82f6' },
-    { name: '意图路由', sub: '策略智能分流', icon: <CompassOutlined />, color: '#6366f1' },
-    { name: '混合检索', sub: '向量+全文+图谱', icon: <SearchOutlined />, color: '#8b5cf6' },
-    { name: '证据评分', sub: 'Rerank 精排', icon: <FilterOutlined />, color: '#f59e0b' },
-    { name: '引用生成', sub: '锚定原文出处', icon: <FileSearchOutlined />, color: '#06b6d4' },
-    { name: '句级核引', sub: '防幻觉兜底', icon: <CheckCircleOutlined />, color: '#10b981' },
-  ]
-
-  const refreshAll = () => {
-    overviewQuery.refetch()
-    if (admin) expQuery.refetch()
-    docsQuery.refetch()
-    graphQuery.refetch()
-    if (center) factsQuery.refetch()
-  }
+  const tiers = latestCompleted?.summary
+  const best = (key: 'accuracy' | 'recall' | 'mrr' | 'refusal') =>
+    Math.max(...TIERS.map((t) => tiers?.[t]?.[key] ?? -1))
+  const bestLatency = Math.min(...TIERS.map((t) => tiers?.[t]?.latency ?? Infinity))
+  const answered = d.completed - d.refused
+  const entities = (graphQuery.data?.nodes ?? []).slice(0, 8)
+  const pending = pendingQuery.data?.total ?? 0
 
   return (
     <div>
-      <div className="obs-page-head">
-        <div className="obs-page-title">
-          <h1>工作台总览</h1>
-          <span>
-            {current?.name} {current?.name.includes('星图数科') ? '（模拟企业）' : ''} · 近 7 天最近
-            1,000 次请求 · UTC（模型：{d.model}）
-          </span>
-        </div>
-        <Button icon={<ReloadOutlined />} onClick={refreshAll} loading={overviewQuery.isFetching}>
-          刷新
-        </Button>
-      </div>
+      <header className="obs-hero">
+        <h1>{current?.name}</h1>
+        <p>
+          {d.docs > 0
+            ? `${d.docs} 份文档，${d.chunks.toLocaleString()} 个可检索的片段`
+            : '还没有文档，上传后就可以提问'}
+        </p>
+        <AskBox />
+      </header>
 
-      {/* Row 1: 5 KPI Sparkline Cards */}
-      <div className="obs-kpi-grid">
-        <div className="obs-kpi-card">
-          <div className="obs-kpi-top">
-            <span
-              className="obs-kpi-icon"
-              style={{ background: 'rgba(59,130,246,0.16)', color: '#60a5fa' }}
-            >
-              <MessageOutlined />
-            </span>
-            近 7 天问答
-          </div>
-          <div className="obs-kpi-val">{d.requests}</div>
-          <div className="obs-kpi-sub">
-            完成 {d.completed} 次 · 拒答 {d.refused} 次
-          </div>
-          <Sparkline values={d.daily.map((x) => x.count)} color="#3b82f6" />
-        </div>
+      {admin && (
+        <StatRow
+          items={[
+            {
+              label: '近 7 天提问',
+              value: d.requests,
+              sub: `已答 ${answered}，没有依据 ${d.refused}`,
+            },
+            {
+              label: '平均耗时',
+              value: fmtSec(d.latency),
+              sub: `95% 在 ${fmtSec(d.p95)} 内`,
+            },
+            {
+              label: 'Token',
+              value: fmtTokens(d.tokens),
+              sub: [
+                d.costs != null && `约 ¥${d.costs.toFixed(d.costs < 1 ? 4 : 2)}`,
+                d.requests > 0 && `缓存命中 ${((d.cache / d.requests) * 100).toFixed(0)}%`,
+              ]
+                .filter(Boolean)
+                .join('，'),
+            },
+            { label: '出错或中断', value: d.failures, sub: '包括主动停止' },
+          ]}
+        />
+      )}
 
-        <div className="obs-kpi-card">
-          <div className="obs-kpi-top">
-            <span
-              className="obs-kpi-icon"
-              style={{ background: 'rgba(139,92,246,0.16)', color: '#a78bfa' }}
-            >
-              <ClockCircleOutlined />
-            </span>
-            端到端平均耗时
-          </div>
-          <div className="obs-kpi-val">{fmtSec(d.stats.latency)}</div>
-          <div className="obs-kpi-sub">P95 {fmtSec(d.stats.p95)}</div>
-          <Sparkline
-            values={d.rows
-              .slice(0, 10)
-              .reverse()
-              .map((r) => r.latency)}
-            color="#8b5cf6"
-          />
-        </div>
-
-        <div className="obs-kpi-card">
-          <div className="obs-kpi-top">
-            <span
-              className="obs-kpi-icon"
-              style={{ background: 'rgba(245,158,11,0.16)', color: '#fbbf24' }}
-            >
-              <ThunderboltOutlined />
-            </span>
-            近 7 天对话 Token
-          </div>
-          <div className="obs-kpi-val">{fmtTokens(d.tokens)}</div>
-          <div className="obs-kpi-sub">
-            {d.costs != null ? `费用 ¥${d.costs.toFixed(4)} · ` : ''}缓存命中{' '}
-            {d.requests ? `${((d.cache / d.requests) * 100).toFixed(0)}%` : '—'}
-          </div>
-          <Sparkline values={d.daily.map((x) => x.tokens)} color="#f59e0b" />
-        </div>
-
-        <div className="obs-kpi-card">
-          <div className="obs-kpi-top">
-            <span
-              className="obs-kpi-icon"
-              style={{ background: 'rgba(16,185,129,0.16)', color: '#34d399' }}
-            >
-              <SafetyCertificateOutlined />
-            </span>
-            异常与中断
-          </div>
-          <div className="obs-kpi-val">{d.failures}</div>
-          <div className="obs-kpi-sub">含请求异常、撤权与断流</div>
-        </div>
-
-        <Link to="/documents" className="obs-kpi-card">
-          <div className="obs-kpi-top">
-            <span
-              className="obs-kpi-icon"
-              style={{ background: 'rgba(6,182,212,0.16)', color: '#22d3ee' }}
-            >
-              <DatabaseOutlined />
-            </span>
-            已编译知识资产
-          </div>
-          <div className="obs-kpi-val">{d.docs} 份</div>
-          <div className="obs-kpi-sub">
-            {d.chunks.toLocaleString()} 切片 · {d.entities.toLocaleString()} 实体 ·{' '}
-            {d.edges.toLocaleString()} 关系
-          </div>
-        </Link>
-      </div>
-
-      {/* Row 2: Pipeline + 4-Tier Comparison (Left) & Quality Gauge + Distribution (Right) */}
-      <div className="obs-mid-grid">
-        <section className="obs-card">
-          <div className="obs-sec-head">
-            <div className="obs-sec-title">
-              <ApartmentOutlined style={{ color: '#60a5fa' }} />
-              RAG 推理管道与四档策略实测
-            </div>
-            <span style={{ fontSize: 12, color: 'var(--obs-muted)' }}>
-              {latestCompleted
-                ? latestCompleted.dataset +
-                  (latestCompleted.paired ? '（配套语料）' : '（全库）') +
-                  ' · ' +
-                  evalCount +
-                  ' 次评测'
-                : '暂无已完成评测'}
-            </span>
-          </div>
-
-          <div className="obs-pipeline">
-            {pipelineStages.map((s) => (
-              <div key={s.name} className="obs-stage">
-                <div className="obs-stage-icon" style={{ background: `${s.color}24`, color: s.color }}>
-                  {s.icon}
-                </div>
-                <div className="obs-stage-name">{s.name}</div>
-                <div className="obs-stage-count">{d.requests}</div>
-                <div className="obs-stage-sub">{s.sub}</div>
+      <div className="obs-columns">
+        <div style={{ minWidth: 0 }}>
+          {!admin && (
+            <section className="obs-section">
+              <div className="obs-sec-head">
+                <h2 className="obs-sec-title">最近的对话</h2>
+                <Link to="/chat" className="obs-sec-link">
+                  全部对话
+                </Link>
               </div>
-            ))}
-          </div>
-
-          <div className="obs-tier-row obs-tier-head">
-            <span>检索策略档位</span>
-            <span>切片召回@5</span>
-            <span style={{ textAlign: 'right' }}>回答准确</span>
-            <span style={{ textAlign: 'right' }}>切片召回</span>
-            <span style={{ textAlign: 'right' }}>平均耗时</span>
-            <span style={{ textAlign: 'right' }}>P95 耗时</span>
-          </div>
-          {TIERS.map((tier) => {
-            const bench = latestCompleted?.summary?.[tier]
-            const recall = bench?.recall != null ? bench.recall * 100 : null
-            const acc = bench?.accuracy != null ? bench.accuracy * 100 : null
-            const avgMs = bench?.latency
-            const p95Ms = bench?.p95
-            return (
-              <div key={tier} className={`obs-tier-row ${tier === 'agent' ? 'highlight' : ''}`}>
-                <strong style={{ color: tier === 'agent' ? 'var(--obs-emerald)' : undefined }}>
-                  {TIER_LABELS[tier]}
-                </strong>
-                <div className="obs-bar-track">
-                  <div className="obs-bar-fill" style={{ width: `${acc ?? recall ?? 0}%` }} />
-                </div>
-                <strong style={{ textAlign: 'right', color: 'var(--obs-emerald)' }}>
-                  {acc != null ? `${acc.toFixed(1)}%` : '—'}
-                </strong>
-                <span style={{ textAlign: 'right', color: 'var(--obs-muted)' }}>
-                  {recall != null ? `${recall.toFixed(1)}%` : '—'}
-                </span>
-                <span style={{ textAlign: 'right' }}>{fmtSec(avgMs)}</span>
-                <span style={{ textAlign: 'right', color: 'var(--obs-muted)' }}>{fmtSec(p95Ms)}</span>
-              </div>
-            )
-          })}
-
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              marginTop: 12,
-              paddingTop: 10,
-              borderTop: '1px solid var(--obs-border)',
-              fontSize: 12,
-              color: 'var(--obs-muted)',
-            }}
-          >
-            <span>
-              {accuracyVal != null
-                ? '回答准确 45% · 切片召回 25% · MRR 15% · 拒答判断 15%'
-                : '切片召回 45% · MRR 35% · 拒答判断 20%'}
-              {latestCompleted ? `（最近实验：${latestCompleted.dataset}）` : ''}
-            </span>
-            {admin && (
-              <Link to="/benchmark" className="obs-sec-link" style={{ color: '#60a5fa' }}>
-                查看消融评测 ›
-              </Link>
-            )}
-          </div>
-        </section>
-
-        <section className="obs-card">
-          <div className="obs-sec-head">
-            <div className="obs-sec-title">
-              <LineChartOutlined style={{ color: '#34d399' }} />
-              检索质量与策略分布
-            </div>
-            <Select
-              size="small"
-              value={qualityTier}
-              onChange={setQualityTier}
-              style={{ width: 112 }}
-              options={TIERS.map((t) => ({ value: t, label: TIER_LABELS[t] }))}
-            />
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 18 }}>
-            {compositeScore == null ? <span>暂无评分</span> : <RadialGauge score={compositeScore} />}
-            <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              {[
-                {
-                  label: '回答准确率',
-                  val:
-                    accuracyVal != null
-                      ? `${accuracyVal.toFixed(1)}%`
-                      : answerRate == null
-                        ? '—'
-                        : `${answerRate}%`,
-                  pct: accuracyVal ?? Number(answerRate),
-                  color: '#10b981',
-                },
-                {
-                  label: '切片召回@5',
-                  val: recallVal == null ? '—' : `${recallVal.toFixed(1)}%`,
-                  pct: recallVal,
-                  color: '#22d3ee',
-                },
-                {
-                  label: 'MRR',
-                  val: mrrVal == null ? '—' : (mrrVal / 100).toFixed(3),
-                  pct: mrrVal,
-                  color: '#3b82f6',
-                },
-                {
-                  label: '拒答判断',
-                  val: refusalVal == null ? '—' : `${refusalVal.toFixed(1)}%`,
-                  pct: refusalVal,
-                  color: '#f59e0b',
-                },
-              ].map((m) => (
-                <div key={m.label}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                    <span style={{ color: 'var(--obs-muted)' }}>{m.label}</span>
-                    <strong>{m.val}</strong>
-                  </div>
-                  <div className="obs-bar-track" style={{ marginTop: 4 }}>
-                    <div
-                      className="obs-bar-fill"
-                      style={{ width: `${Math.min(100, m.pct ?? 0)}%`, background: m.color }}
-                    />
-                  </div>
-                </div>
+              {conversations.map((c) => (
+                <Link key={c.id} to="/chat" state={{ conversationId: c.id }} className="obs-row">
+                  <span className="obs-row-title">{c.title}</span>
+                  <span className="obs-sec-note" style={{ flexShrink: 0 }}>
+                    {formatTime(c.updated_at)}
+                  </span>
+                </Link>
               ))}
-            </div>
-          </div>
-
-          <div
-            style={{
-              paddingTop: 12,
-              borderTop: '1px solid var(--obs-border)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: 12,
-                marginBottom: 10,
-              }}
-            >
-              <strong>真实问答策略分布</strong>
-              <span style={{ color: 'var(--obs-muted)' }}>{d.requests} 次追踪</span>
-            </div>
-            {TIERS.map((t, idx) => {
-              const count = d.modes[t]?.n ?? 0
-              const pct = d.requests ? (count / d.requests) * 100 : 0
-              const colors = ['#64748b', '#3b82f6', '#10b981', '#8b5cf6']
-              return (
-                <div key={t} style={{ marginBottom: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                    <span style={{ color: 'var(--obs-muted)' }}>{TIER_LABELS[t]}</span>
-                    <span>
-                      {count} 次 ({pct.toFixed(1)}%)
-                    </span>
-                  </div>
-                  <div className="obs-bar-track" style={{ marginTop: 3 }}>
-                    <div
-                      className="obs-bar-fill"
-                      style={{ width: `${pct}%`, background: colors[idx] }}
-                    />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      </div>
-
-      {/* Row 3: Audit Feed + Mini Graph Preview + Compiled Docs & Pending Approvals */}
-      <div className="obs-bot-grid">
-        <section className="obs-card">
-          <div className="obs-sec-head">
-            <div className="obs-sec-title">
-              <SafetyCertificateOutlined style={{ color: '#60a5fa' }} />
-              近期问答与拒答审计
-            </div>
-            <Link to="/chat" className="obs-sec-link">
-              前往问答 ›
-            </Link>
-          </div>
-          {d.rows.length === 0 ? (
-            <p style={{ color: 'var(--obs-muted)', fontSize: 12.5 }}>
-              暂无近期问答记录，前往「智能问答」提问后可在此点击查看检索透视。
-            </p>
-          ) : (
-            d.rows.slice(0, 4).map((row) => (
-              <button key={row.id} className="obs-audit-row" onClick={() => setChosen(row)}>
-                <div style={{ minWidth: 0 }}>
-                  <div className="obs-audit-q">{row.question}</div>
-                  <div className="obs-audit-meta">
-                    {TIER_LABELS[row.mode] || row.mode} · {fmtSec(row.latency)} · {row.tokens} tok
-                  </div>
-                </div>
-                <span className={`obs-pill ${row.refused ? 'obs-pill-amber' : 'obs-pill-emerald'}`}>
-                  {row.refused ? '已拒答' : '已核引'}
-                </span>
-              </button>
-            ))
+              {conversations.length === 0 && (
+                <div className="obs-empty">提过的问题会出现在这里。</div>
+              )}
+            </section>
           )}
-        </section>
 
-        <section className="obs-card">
-          <div className="obs-sec-head">
-            <div className="obs-sec-title">
-              <ApartmentOutlined style={{ color: '#34d399' }} />
-              单库知识图谱预览
-            </div>
-            <Link to="/graph" className="obs-sec-link">
-              全屏图谱 ›
-            </Link>
-          </div>
-          <MiniGraph center={graphPreview.center} neighbors={graphPreview.neighbors} />
-        </section>
+          {admin && (
+            <section className="obs-section">
+              <div className="obs-sec-head">
+                <h2 className="obs-sec-title">最近提问</h2>
+                <Link to="/chat" className="obs-sec-link">
+                  去提问
+                </Link>
+              </div>
+              {d.rows.length === 0 ? (
+                <div className="obs-empty">
+                  还没有人提问。提问后可以在这里查看每一步的检索结果。
+                </div>
+              ) : (
+                d.rows.slice(0, 7).map((row) => {
+                  const status = traceStatus(row)
+                  return (
+                    <button key={row.id} className="obs-row" onClick={() => setChosen(row)}>
+                      <div className="obs-row-main">
+                        <div className="obs-row-title">{row.question}</div>
+                        <div className="obs-row-meta">
+                          {modes[row.mode] || row.mode}，{fmtSec(row.latency)}
+                          {row.cache ? '，来自缓存' : ''}
+                        </div>
+                      </div>
+                      <span className={`obs-status ${status.tone}`}>{status.label}</span>
+                    </button>
+                  )
+                })
+              )}
+            </section>
+          )}
 
-        <section className="obs-card">
-          <div className="obs-sec-head">
-            <div className="obs-sec-title">
-              <FileTextOutlined style={{ color: '#a78bfa' }} />
-              文档编译与待审批
+          {admin && (
+            <section className="obs-section">
+              <div className="obs-sec-head">
+                <h2 className="obs-sec-title">检索策略评测</h2>
+                <Link to="/benchmark" className="obs-sec-link">
+                  查看评测
+                </Link>
+              </div>
+              {latestCompleted ? (
+                <div className="obs-table-wrap">
+                  <table className="obs-table">
+                    <caption>
+                      测试集 {latestCompleted.dataset}，每种策略 {latestCompleted.limit}{' '}
+                      题，检索范围为
+                      {latestCompleted.paired ? '配套文档' : '全库'}。加粗为该项最好成绩。
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th>策略</th>
+                        <th>回答准确</th>
+                        <th>召回@5</th>
+                        <th>MRR</th>
+                        <th>拒答准确</th>
+                        <th>平均耗时</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {TIERS.map((tier) => {
+                        const s = tiers?.[tier]
+                        const mark = (key: 'accuracy' | 'recall' | 'mrr' | 'refusal') =>
+                          s?.[key] != null && s[key] === best(key) ? 'best' : undefined
+                        return (
+                          <tr key={tier}>
+                            <td>{modes[tier]}</td>
+                            <td className={mark('accuracy')}>{pct(s?.accuracy)}</td>
+                            <td className={mark('recall')}>{pct(s?.recall)}</td>
+                            <td className={mark('mrr')}>{s?.mrr?.toFixed(3) ?? '—'}</td>
+                            <td className={mark('refusal')}>{pct(s?.refusal)}</td>
+                            <td className={s?.latency === bestLatency ? 'best' : undefined}>
+                              {fmtSec(s?.latency)}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="obs-empty">还没有完成的评测。</div>
+              )}
+            </section>
+          )}
+        </div>
+
+        <div style={{ minWidth: 0 }}>
+          {pending > 0 && (
+            <section className="obs-section">
+              <h2 className="obs-sec-title">待处理</h2>
+              <Link to="/knowledge?state=pending" className="obs-row">
+                <span className="obs-row-title">{pending} 条知识有冲突，等待审核</span>
+              </Link>
+            </section>
+          )}
+
+          <section className="obs-section">
+            <div className="obs-sec-head">
+              <h2 className="obs-sec-title">最近文档</h2>
+              <Link to="/documents" className="obs-sec-link">
+                全部文档
+              </Link>
             </div>
-            <Link to="/knowledge?state=pending" style={{ textDecoration: 'none' }}>
-              <span className="obs-pill obs-pill-amber">
-                待审批 {pendingQuery.data?.total ?? 0} 项 ›
-              </span>
-            </Link>
-          </div>
-          {(docsQuery.data?.items ?? []).slice(0, 4).map((doc) => {
-            const ext = doc.name.split('.').pop()?.toUpperCase() || 'DOC'
-            return (
-              <Link
-                key={doc.id}
-                to={`/documents/${doc.id}`}
-                className="obs-audit-row"
-                style={{ textDecoration: 'none' }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <Tag
-                    color={ext === 'PDF' ? 'volcano' : ext === 'DOCX' ? 'blue' : 'cyan'}
-                    style={{ margin: 0, flexShrink: 0 }}
-                  >
-                    {ext}
-                  </Tag>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="obs-audit-q">{doc.name}</div>
-                    <div className="obs-audit-meta">
-                      v{doc.version} ·{' '}
-                      {doc.permission_tags?.length ? doc.permission_tags.join(' / ') : '公开'}
+            {(docsQuery.data?.items ?? []).map((doc) => (
+              <Link key={doc.id} to={`/documents/${doc.id}`} className="obs-row">
+                <div className="obs-row-main">
+                  <div className="obs-row-title">{doc.name}</div>
+                  <div className="obs-row-meta">
+                    {doc.permission_tags?.length
+                      ? `仅 ${doc.permission_tags.join('、')} 可见`
+                      : '全员可见'}
+                  </div>
+                </div>
+                <DocStatus status={doc.status} />
+              </Link>
+            ))}
+            {docsQuery.data?.items.length === 0 && (
+              <div className="obs-empty">还没有文档，先去上传一份。</div>
+            )}
+          </section>
+
+          {admin && d.requests > 0 && (
+            <section className="obs-section">
+              <h2 className="obs-sec-title" style={{ marginBottom: 12 }}>
+                检索策略分布
+              </h2>
+              {Object.entries(d.modes)
+                .sort(([, a], [, b]) => b - a)
+                .map(([mode, count]) => (
+                  <div key={mode} style={{ marginBottom: 12, fontSize: 13 }}>
+                    <div
+                      style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}
+                    >
+                      <span>{modes[mode] ?? mode}</span>
+                      <span style={{ color: 'var(--obs-muted)' }}>{count} 次</span>
+                    </div>
+                    <div className="obs-bar-track">
+                      <div
+                        className="obs-bar-fill"
+                        style={{ width: `${d.requests ? (count / d.requests) * 100 : 0}%` }}
+                      />
                     </div>
                   </div>
-                </div>
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: doc.status === 'ready' ? 'var(--obs-emerald)' : 'var(--obs-amber)',
-                    flexShrink: 0,
-                  }}
-                >
-                  {doc.status === 'ready' ? '已编译' : doc.status}
-                </span>
-              </Link>
-            )
-          })}
-        </section>
+                ))}
+            </section>
+          )}
+
+          {entities.length > 0 && (
+            <section className="obs-section">
+              <div className="obs-sec-head">
+                <h2 className="obs-sec-title">关联最多的主题</h2>
+                <Link to="/graph" className="obs-sec-link">
+                  打开图谱
+                </Link>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {entities.map(([name, count]) => (
+                  <Link
+                    key={name}
+                    to={`/knowledge?topic=${encodeURIComponent(name)}`}
+                    className="obs-pill"
+                    title={`${name}，${count} 条关系`}
+                  >
+                    {name.length > 16 ? `${name.slice(0, 15)}…` : name}
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
       </div>
 
       {chosen && <InspectDrawer row={chosen} close={() => setChosen(undefined)} />}

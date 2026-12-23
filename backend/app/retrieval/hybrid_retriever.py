@@ -11,7 +11,7 @@
 """
 
 import time
-from app.core.scope import strategy
+from app.core.scope import search_docs, strategy
 from app.core.metrics import stage
 from app.retrieval.title import TitleRetriever
 from dataclasses import replace
@@ -22,6 +22,7 @@ from uuid import UUID
 from langsmith import traceable
 
 from app.core.config import settings
+from app.core.exceptions import RetrievalUnavailableError
 from app.core.logging import get_logger
 from app.db.session import AsyncSessionLocal
 from app.retrieval.keyword_retriever import KeywordRetriever
@@ -47,24 +48,33 @@ class HybridRetriever:
         recall_top_k: int,
         final_top_k: int,
         permission_tags: list[str] | None = None,
+        document_ids: list[UUID] | None = None,
     ) -> list[RetrievedChunk]:
-        """三路并发召回 + RRF 融合 + 取 final Top-K。
+        """多路并发召回 + RRF 融合 + 取 final Top-K。
 
         permission_tags：用户有效权限标签；None / 含 "*" 不限；其他按数组重叠 + 空标签公开
+        document_ids：只在指定文档内召回，在权限过滤之上进一步收窄
         任一路异常都退化为另一路结果，避免一处抖动阻断整个问答。
+        有路线异常且其余路线也没有命中时抛错：此时结果未知，不能当成没有相关内容。
         """
         routes = [("vector", VectorRetriever)]
         if strategy.get() != "vector":
             routes.extend([("keyword", KeywordRetriever), ("title", TitleRetriever)])
         if strategy.get() in ("graph", "agent"):
             routes.append(("graph", GraphRetriever))
-        results = await asyncio.gather(
-            *(
-                self._safe_search(cls, query, recall_top_k, name, permission_tags)
-                for name, cls in routes
+        token = search_docs.set(document_ids)
+        try:
+            results = await asyncio.gather(
+                *(
+                    self._safe_search(cls, query, recall_top_k, name, permission_tags)
+                    for name, cls in routes
+                )
             )
-        )
-        hits = dict(zip((name for name, _ in routes), results))
+        finally:
+            search_docs.reset(token)
+        if None in results and not any(results):
+            raise RetrievalUnavailableError()
+        hits = {name: rows or [] for (name, _), rows in zip(routes, results)}
         start = time.perf_counter()
         fused = rrf_fuse(
             vector_hits=hits["vector"],
@@ -86,7 +96,8 @@ class HybridRetriever:
         top_k: int,
         label: str,
         permission_tags: list[str] | None,
-    ) -> list[RetrievedChunk]:
+    ) -> list[RetrievedChunk] | None:
+        """返回 None 表示该路异常，空列表表示正常执行但没有命中。"""
         start = time.perf_counter()
         try:
             async with AsyncSessionLocal() as session:
@@ -98,8 +109,8 @@ class HybridRetriever:
             return rows
         except Exception:
             stage(label, start, error=True)
-            logger.exception("hybrid retrieve %s 路异常，降级为空结果", label)
-            return []
+            logger.exception("hybrid retrieve %s 路异常", label)
+            return None
 
 
 def rrf_fuse(

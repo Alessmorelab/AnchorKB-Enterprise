@@ -1,124 +1,65 @@
 import { useState } from 'react'
-import { Space, Tag } from 'antd'
-import {
-  ApartmentOutlined,
-  BookOutlined,
-  CalculatorOutlined,
-  CheckCircleOutlined,
-  CompassOutlined,
-  DownOutlined,
-  RightOutlined,
-  SafetyCertificateOutlined,
-  SearchOutlined,
-  SyncOutlined,
-  WarningOutlined,
-} from '@ant-design/icons'
+import { DownOutlined, RightOutlined } from '@ant-design/icons'
 import type { AgentStep } from '@/client/types.gen'
 
-interface StepMeta {
-  color: string
-  tone: string
-  label: string
-  icon: React.ReactNode
+type Tone = 'ok' | 'warn' | 'bad' | ''
+
+const TOOL_LABELS: Record<string, string> = {
+  hybrid_search: '混合检索',
+  calculate: '计算',
+  global_summary: '全局社区摘要',
+  graph_traverse: '图谱遍历',
+  wiki_lookup: '词条查询',
 }
 
-function getStepMeta(step: AgentStep): StepMeta {
-  if (step.action === 'plan') {
-    return {
-      color: 'purple',
-      tone: 'tone-purple',
-      label: '任务规划',
-      icon: <CompassOutlined />,
-    }
-  }
-  if (step.action === 'calculate' || step.tool === 'calculate') {
-    return {
-      color: 'gold',
-      tone: 'tone-amber',
-      label: '沙箱计算',
-      icon: <CalculatorOutlined />,
-    }
-  }
-  if (step.action === 'tool_call') {
-    if (step.tool === 'global_summary') {
-      return {
-        color: 'geekblue',
-        tone: 'tone-purple',
-        label: '全局社区摘要',
-        icon: <CompassOutlined />,
-      }
-    }
-    if (step.tool === 'graph_traverse') {
-      return {
-        color: 'cyan',
-        tone: 'tone-cyan',
-        label: '图谱遍历',
-        icon: <ApartmentOutlined />,
-      }
-    }
-    if (step.tool === 'wiki_lookup') {
-      return {
-        color: 'magenta',
-        tone: 'tone-purple',
-        label: 'Wiki 冲突感知',
-        icon: <BookOutlined />,
-      }
-    }
-    return {
-      color: 'blue',
-      tone: 'tone-cyan',
-      label: '混合检索',
-      icon: <SearchOutlined />,
-    }
-  }
-  if (step.action === 'reflect') {
-    return {
-      color: 'orange',
-      tone: 'tone-amber',
-      label: '语义反思',
-      icon: <SyncOutlined />,
-    }
-  }
-  if (step.action === 'repair') {
-    return {
-      color: 'warning',
-      tone: 'tone-amber',
-      label: '核验自修复',
-      icon: <WarningOutlined />,
-    }
-  }
-  if (step.action === 'synthesize') {
-    return {
-      color: 'success',
-      tone: '',
-      label: '句级核验通过',
-      icon: <SafetyCertificateOutlined />,
-    }
-  }
-  if (step.action === 'proceed') {
-    return {
-      color: 'green',
-      tone: '',
-      label: '证据充分',
-      icon: <CheckCircleOutlined />,
-    }
-  }
-  if (step.action === 'refuse') {
-    return {
-      color: 'error',
-      tone: 'tone-red',
-      label: '诚实拒答',
-      icon: <WarningOutlined />,
-    }
-  }
-  if (step.action === 'rewrite_query') {
-    return { color: 'blue', tone: 'tone-cyan', label: '改写查询', icon: <SearchOutlined /> }
-  }
-  if (step.action === 'switch_route') {
-    return { color: 'purple', tone: 'tone-purple', label: '切换策略', icon: <CompassOutlined /> }
-  }
-  return { color: 'default', tone: '', label: '初始检索', icon: <SearchOutlined /> }
+const INTERNAL_NAMES: Record<string, string> = { ...TOOL_LABELS, route_query: '问题分类' }
+
+/** 后端的观察文本里带有工具的内部名称，换成界面上的叫法。 */
+function readable(text: string) {
+  return text.replace(/\b[a-z]+_[a-z]+\b/g, (name) => INTERNAL_NAMES[name] ?? name)
 }
+
+function describe(step: AgentStep): { label: string; tone: Tone } {
+  const base = describeAction(step)
+  return step.status === 'error' ? { label: `${base.label} · 未成功`, tone: 'bad' } : base
+}
+
+function describeAction(step: AgentStep): { label: string; tone: Tone } {
+  switch (step.action) {
+    case 'plan':
+      return { label: '任务规划', tone: '' }
+    case 'calculate':
+      return { label: '计算', tone: '' }
+    case 'tool_call':
+      return { label: TOOL_LABELS[step.tool ?? ''] ?? '混合检索', tone: '' }
+    case 'reflect':
+      return { label: '检查证据是否够用', tone: '' }
+    case 'repair':
+      return { label: '核验未通过，修改回答', tone: 'warn' }
+    case 'synthesize':
+      return { label: '逐句核验通过', tone: 'ok' }
+    case 'proceed':
+      return step.sufficient === false
+        ? { label: '按现有证据作答', tone: 'warn' }
+        : { label: '证据充分', tone: 'ok' }
+    case 'refuse':
+      return { label: '拒答', tone: 'warn' }
+    case 'rewrite_query':
+      return { label: '改写查询', tone: '' }
+    case 'switch_route':
+      return { label: '切换检索策略', tone: '' }
+    default:
+      return { label: '初始检索', tone: '' }
+  }
+}
+
+function coverage(step: AgentStep): string | null {
+  if (step.sufficient == null) return null
+  if (step.sufficient) return step.action === 'proceed' ? null : '覆盖充分'
+  return step.action === 'proceed' ? '覆盖未确认' : '继续补齐'
+}
+
+const HIDE_QUERY = new Set(['plan', 'proceed', 'synthesize'])
 
 interface AgentStepsPanelProps {
   steps: AgentStep[]
@@ -131,128 +72,76 @@ export function AgentStepsPanel({ steps, isStreaming = false }: AgentStepsPanelP
   if (steps.length === 0) return null
   if (!isStreaming && steps.length === 1 && steps[0]?.action === 'initial') return null
 
-  const expanded = manualOpen ?? (isStreaming || steps.some((s) => s.action === 'repair'))
-  const toolCalls = steps.filter(
-    (s) => s.action === 'tool_call' || s.action === 'calculate',
-  ).length
+  const expanded = manualOpen ?? isStreaming
+  const toolCalls = steps.filter((s) => s.action === 'tool_call' || s.action === 'calculate').length
   const totalMs = steps.reduce((acc, s) => acc + (s.duration_ms ?? 0), 0)
-  const poolSize = [...steps].reverse().find((s) => s.pool_size != null)?.pool_size
   const latest = steps[steps.length - 1]
-  const latestMeta = latest ? getStepMeta(latest) : null
+  const summary = [
+    `${steps.length} 步`,
+    toolCalls > 0 && `${toolCalls} 次工具调用`,
+    totalMs > 0 && `${(totalMs / 1000).toFixed(1)}s`,
+  ]
+    .filter(Boolean)
+    .join('，')
 
   return (
-    <div className={`obs-agent-box${isStreaming ? ' streaming' : ''}`}>
+    <div className="obs-agent-box">
       <button
         type="button"
         className="obs-agent-head"
+        aria-expanded={expanded}
         onClick={() => setManualOpen(!expanded)}
       >
-        <div className="obs-agent-head-left">
-          {isStreaming ? (
-            <span className="obs-agent-pulse" />
-          ) : (
-            <SafetyCertificateOutlined style={{ color: 'var(--obs-emerald)' }} />
-          )}
-          <strong style={{ color: 'var(--obs-text-strong)' }}>
-            {isStreaming ? 'Agent 实时推理执行中' : 'Agent 推理执行链'}
-          </strong>
-          <Tag color="geekblue" style={{ margin: 0 }}>
-            {steps.length} 步{toolCalls > 0 ? ` · ${toolCalls} 次工具调用` : ''}
-          </Tag>
-          {poolSize != null && (
-            <Tag color="cyan" style={{ margin: 0 }}>
-              证据池 {poolSize} 条
-            </Tag>
-          )}
-          {totalMs > 0 && (
-            <span className="obs-agent-step-meta">{(totalMs / 1000).toFixed(2)}s</span>
-          )}
-          {isStreaming && latestMeta && (
-            <span style={{ color: 'var(--obs-emerald)', fontSize: 12 }}>
-              当前：{latestMeta.label}
-            </span>
-          )}
-        </div>
-        <span style={{ color: 'var(--obs-muted)', fontSize: 11.5 }}>
-          {expanded ? <DownOutlined /> : <RightOutlined />}
+        {isStreaming && <span className="obs-agent-pulse" />}
+        <span>
+          {isStreaming && latest ? `处理中，已完成 ${steps.length} 步，最近一步：${describe(latest).label}` : `处理过程：${summary}`}
         </span>
+        {expanded ? <DownOutlined /> : <RightOutlined />}
       </button>
 
       {expanded && (
-        <div className="obs-agent-timeline">
+        <ol className="obs-agent-timeline">
           {steps.map((step, index) => {
-            const meta = getStepMeta(step)
+            const { label, tone } = describe(step)
+            const notes = [
+              step.new_chunks != null &&
+                step.action === 'tool_call' &&
+                step.status !== 'error' &&
+                `${step.new_chunks} 条新证据`,
+              coverage(step),
+            ].filter(Boolean)
             return (
-              <div
+              <li
                 key={`${step.round}-${step.action}-${step.tool ?? 'x'}-${index}`}
-                className={`obs-agent-step ${meta.tone}`}
+                className={`obs-agent-step ${tone}`}
               >
                 <div className="obs-agent-step-head">
-                  <Space size={6} wrap>
-                    <Tag color={meta.color} icon={meta.icon} style={{ margin: 0 }}>
-                      R{step.round} · {meta.label}
-                    </Tag>
-                    {step.query &&
-                      step.action !== 'plan' &&
-                      step.action !== 'proceed' &&
-                      step.action !== 'synthesize' && (
-                        <code
-                          style={{
-                            fontSize: 11.5,
-                            color: 'var(--obs-text-strong)',
-                            background: 'var(--obs-surface)',
-                            padding: '1px 6px',
-                            borderRadius: 4,
-                            border: '1px solid var(--obs-border)',
-                          }}
-                        >
-                          {step.query.length > 56
-                            ? `${step.query.slice(0, 56)}…`
-                            : step.query}
-                        </code>
-                      )}
-                    {step.new_chunks != null && step.action === 'tool_call' && (
-                      <Tag color="green" style={{ margin: 0 }}>
-                        +{step.new_chunks} 新证据
-                      </Tag>
-                    )}
-                    {step.sufficient != null && (
-                      <Tag color={step.sufficient ? 'success' : 'warning'} style={{ margin: 0 }}>
-                        {step.sufficient ? '覆盖充分' : '继续补齐'}
-                      </Tag>
-                    )}
-                  </Space>
-                  <span className="obs-agent-step-meta">
-                    {step.duration_ms != null && step.duration_ms > 0
-                      ? `${step.duration_ms}ms`
-                      : ''}
-                    {step.top_score != null ? ` · score ${step.top_score}` : ''}
+                  <span>
+                    <strong>{label}</strong>
+                    {notes.length > 0 && `，${notes.join('，')}`}
                   </span>
+                  {step.duration_ms && step.duration_ms >= 50 ? (
+                    <span className="obs-agent-step-meta">
+                      {(step.duration_ms / 1000).toFixed(1)}s
+                    </span>
+                  ) : null}
                 </div>
-
+                {step.query && !HIDE_QUERY.has(step.action) && (
+                  <div className="obs-agent-query">{step.query}</div>
+                )}
                 {step.sub_goals && step.sub_goals.length > 0 && (
-                  <div className="obs-agent-goals">
-                    {step.sub_goals.map((goal, idx) => (
-                      <span key={idx} className="obs-agent-goal">
-                        子目标 {idx + 1}：{goal}
-                      </span>
+                  <ol className="obs-agent-goals">
+                    {step.sub_goals.map((goal) => (
+                      <li key={goal}>{goal}</li>
                     ))}
-                  </div>
+                  </ol>
                 )}
-
-                {(step.thought || step.reason) && (
-                  <div className="obs-agent-thought">
-                    {step.thought || step.reason}
-                  </div>
-                )}
-
-                {step.observation && (
-                  <div className="obs-agent-obs">{step.observation}</div>
-                )}
-              </div>
+                {(step.thought || step.reason) && <div>{readable(step.thought || step.reason || '')}</div>}
+                {step.observation && <div className="obs-agent-obs">{readable(step.observation)}</div>}
+              </li>
             )
           })}
-        </div>
+        </ol>
       )}
     </div>
   )

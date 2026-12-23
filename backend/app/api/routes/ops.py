@@ -1,21 +1,27 @@
 """按库统计，完整问题和核验明细只向系统管理员展示。"""
 
 from uuid import UUID
-from collections import Counter
-from datetime import datetime, timedelta, UTC
 from fastapi import APIRouter, BackgroundTasks
-from sqlalchemy import select, func
+from sqlalchemy import distinct, func, select, union
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbSession, CurrentAdmin, CurrentUser, Manager
 from app.core.scope import base_id
 from app.core.config import settings
 from app.core.exceptions import NotFoundError, ConflictError
-from app.db.models import QueryTrace, Experiment, Alias, Document, DocumentChunk
+from app.db.models import (
+    Alias,
+    Document,
+    DocumentChunk,
+    Experiment,
+    KnowledgeFact,
+    QueryTrace,
+)
 from app.db.repositories.chunk_repo import _permission_where
 from app.services.permission_service import compute_user_permission_tags, is_admin
+from app.services import audit, usage
 from app.services.knowledge import visible
-from app.services.benchmark import aggregate, signature, run_experiment, MODES
+from app.services.benchmark import signature, run_experiment
 from app.evaluation.dataset import load_dataset, list_datasets
 
 router = APIRouter(prefix="/ops", tags=["ops"])
@@ -33,72 +39,62 @@ async def overview(user: CurrentUser, session: DbSession):
         .join(Document)
         .where(where, Document.status == "ready")
     )
-    from app.db.models import KnowledgeFact
-
     facts = (
-        await session.execute(
-            visible(tags).with_only_columns(
-                KnowledgeFact.subject,
-                KnowledgeFact.target,
-                KnowledgeFact.relation,
-                maintain_column_froms=True,
-            )
+        visible(tags)
+        .with_only_columns(
+            KnowledgeFact.subject,
+            KnowledgeFact.target,
+            KnowledgeFact.relation,
+            maintain_column_froms=True,
         )
-    ).all()
-    stmt = (
-        select(QueryTrace)
-        .where(
-            QueryTrace.library_id == base_id.get(),
-            QueryTrace.created_at >= datetime.now(UTC) - timedelta(days=7),
-        )
-        .order_by(QueryTrace.created_at.desc())
-        .limit(1000)
+        .order_by(None)
+        .subquery()
     )
-    if not is_admin(user):
-        stmt = stmt.where(QueryTrace.user_id == user.id)
-    traces = (await session.scalars(stmt)).all()
-    rows = [
-        dict(
-            **r.payload,
-            id=str(r.id),
-            at=r.created_at.isoformat(),
-            tokens=r.payload["input"] + r.payload["output"],
+    # “摘录”只是词条摘要，不是实体之间的关系
+    linked = facts.c.relation != "摘录"
+    names = union(
+        select(facts.c.subject).where(linked), select(facts.c.target).where(linked)
+    ).subquery()
+    entities = await session.scalar(select(func.count()).select_from(names))
+    edges, wiki = (
+        await session.execute(
+            select(
+                func.count().filter(linked), func.count(distinct(facts.c.subject))
+            ).select_from(facts)
         )
-        for r in traces
-    ]
-    daily = Counter(r["at"][:10] for r in rows)
-    result = aggregate([r for r in rows if r["status"] == "ok"])
+    ).one()
+
+    admin = is_admin(user)
+    owner = None if admin else user.id
+    recent = []
+    if admin:
+        rows = await session.scalars(
+            select(QueryTrace)
+            .where(QueryTrace.library_id == base_id.get())
+            .order_by(QueryTrace.created_at.desc())
+            .limit(40)
+        )
+        recent = [
+            dict(
+                **r.payload,
+                id=str(r.id),
+                at=r.created_at.isoformat(),
+                tokens=r.payload["input"] + r.payload["output"],
+            )
+            for r in rows
+        ]
     return dict(
         local=settings.local_mode,
         model="本地摘录" if settings.local_mode else settings.chat_model,
         judge=settings.eval_judge_model or "主模型自评",
         docs=docs,
         chunks=chunks,
-        entities=len({v for a, b, r in facts if r != "摘录" for v in (a, b)}),
-        edges=sum(r != "摘录" for _, _, r in facts),
-        wiki=len({a for a, _, _ in facts}),
-        stats=result,
-        requests=len(rows),
-        modes={m: aggregate([r for r in rows if r["mode"] == m]) for m in MODES},
-        daily=[
-            dict(
-                date=(
-                    day := (datetime.now(UTC) - timedelta(days=i)).date().isoformat()
-                ),
-                count=daily[day],
-                tokens=sum(r["tokens"] for r in rows if r["at"][:10] == day),
-            )
-            for i in reversed(range(7))
-        ],
-        tokens=sum(r["tokens"] for r in rows),
-        cache=sum(r["cache"] for r in rows),
-        completed=sum(r["status"] == "ok" for r in rows),
-        failures=sum(r["status"] != "ok" for r in rows),
-        refused=sum(r["refused"] and r["status"] == "ok" for r in rows),
-        costs=sum(r["cost"] for r in rows if r.get("cost") is not None)
-        if any("cost" in r for r in rows)
-        else None,
-        rows=rows[:40] if is_admin(user) else [],
+        entities=entities,
+        edges=edges,
+        wiki=wiki,
+        modes=await usage.by_mode(session, days=7, user_id=owner),
+        rows=recent,
+        **await usage.summary(session, days=7, user_id=owner),
     )
 
 
@@ -193,6 +189,7 @@ async def bind(mapping: Mapping, admin: Manager, session: DbSession):
     ):
         raise ConflictError("名称有歧义、重复或会产生循环，请先移除原映射")
     await session.merge(Alias(library_id=base_id.get(), alias=a, canonical=b))
+    audit.record(session, "alias.bind", target_name=a, canonical=b)
     await session.commit()
     return {"ok": True}
 
@@ -202,6 +199,7 @@ async def unlink(alias: str, admin: Manager, session: DbSession):
     row = await session.get(Alias, (base_id.get(), alias))
     if not row:
         raise NotFoundError()
+    audit.record(session, "alias.unlink", target_name=alias, canonical=row.canonical)
     await session.delete(row)
     await session.commit()
     return {"ok": True}

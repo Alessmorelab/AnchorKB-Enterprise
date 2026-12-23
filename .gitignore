@@ -124,3 +124,6 @@ backend/app/evaluation/datasets/crawled_docs/*
 !backend/app/evaluation/datasets/crawled_docs/manifest.json
 backend/app/evaluation/datasets/enterprise_docs/*
 !backend/app/evaluation/datasets/enterprise_docs/manifest.json
+
+# deploy/backup.sh 的输出，含全部业务数据
+backups/

@@ -1,22 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Empty, Pagination, Segmented, Select, Skeleton, Space, Tag, Tooltip } from 'antd'
-import {
-  ApartmentOutlined,
-  BookOutlined,
-  ClusterOutlined,
-  CompressOutlined,
-  MinusOutlined,
-  NodeIndexOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons'
+import { Alert, Button, Pagination, Segmented, Select, Skeleton, Space, Tooltip } from 'antd'
+import { MinusOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import type { FactRead } from '@/client/types.gen'
 import { EvidenceButton } from '@/components/Evidence'
-import { api, useLibraries } from '@/api/workspace'
+import { api } from '@/api/workspace'
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899', '#ef4444', '#14b8a6']
+const COMMUNITY_COLORS = 8
+const communityColor = (id: number) =>
+  id < COMMUNITY_COLORS ? `var(--obs-cat-${id + 1})` : 'var(--obs-border-strong)'
 const short = (s: string, max = 10) => (s.length > max ? s.slice(0, max - 1) + '…' : s)
 
 interface SubNode {
@@ -156,11 +149,24 @@ function computeLayout(
       p.y = Math.max(46, Math.min(H - 46, p.y + Math.max(-18, Math.min(18, v.y))))
     }
   }
-  return pos
+  return fillCanvas(pos)
+}
+
+/** 节点少时布局会缩在中间一小块，按比例放大到占满画布。 */
+function fillCanvas(pos: Record<string, Pos>): Record<string, Pos> {
+  const points = Object.values(pos)
+  const reachX = Math.max(1, ...points.map((p) => Math.abs(p.x - CX)))
+  const reachY = Math.max(1, ...points.map((p) => Math.abs(p.y - CY)))
+  const scale = Math.min(1.9, Math.max(1, Math.min((CX - 70) / reachX, (CY - 56) / reachY)))
+  return Object.fromEntries(
+    Object.entries(pos).map(([id, p]) => [
+      id,
+      { x: CX + (p.x - CX) * scale, y: CY + (p.y - CY) * scale },
+    ]),
+  )
 }
 
 export function GraphPage() {
-  const { current } = useLibraries()
   const [params, setParams] = useSearchParams()
   const [relationFilter, setRelationFilter] = useState<string | null>(null)
   const [layoutMode, setLayoutMode] = useState<'force' | 'radial'>('force')
@@ -315,12 +321,6 @@ export function GraphPage() {
     return s
   }, [pathQuery.data])
 
-  const relColorMap = useMemo(() => {
-    const map = new Map<string, string>()
-    relCounts.forEach(([r], idx) => map.set(r, COLORS[idx % COLORS.length] ?? '#3b82f6'))
-    return map
-  }, [relCounts])
-
   const incident = useMemo(() => area.data?.items ?? [], [area.data])
   const communities = communitiesQuery.data?.items ?? []
 
@@ -336,13 +336,16 @@ export function GraphPage() {
         <div className="obs-page-title">
           <h1>知识图谱</h1>
           <span>
-            {current?.name} · 交互式力导向/辐射双模拓扑 · 支持滚轮缩放、节点拖拽、社区聚类与最短路径追踪
+            从文档中提取的 {nodes.length.toLocaleString()} 个实体和{' '}
+            {(query.data?.total ?? 0).toLocaleString()} 条关系。
           </span>
         </div>
         <Space>
-          <Link to={selected ? `/knowledge?topic=${encodeURIComponent(selected)}` : '/knowledge'}>
-            <Button icon={<BookOutlined />}>查看 Wiki 百科</Button>
-          </Link>
+          {selected && (
+            <Link to={`/knowledge?topic=${encodeURIComponent(selected)}`}>
+              <Button>查看词条</Button>
+            </Link>
+          )}
           <Button
             icon={<ReloadOutlined />}
             onClick={() => {
@@ -360,169 +363,95 @@ export function GraphPage() {
         </Space>
       </div>
 
-      {/* Top KPI + Relations */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '128px 128px 128px 1fr 140px',
-          gap: 12,
-          marginBottom: 12,
-        }}
-      >
-        <div className="obs-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: 12, color: 'var(--obs-muted)' }}>可见实体</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--obs-text-strong)' }}>
-            {nodes.length.toLocaleString()}
-          </div>
-        </div>
-        <div className="obs-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: 12, color: 'var(--obs-muted)' }}>关系边数</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--obs-emerald)' }}>
-            {(query.data?.total ?? 0).toLocaleString()}
-          </div>
-        </div>
-        <div className="obs-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: 12, color: 'var(--obs-muted)' }}>知识社区</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#a855f7' }}>{communities.length}</div>
-        </div>
-        <div className="obs-card" style={{ padding: '10px 14px' }}>
-          <div style={{ fontSize: 11.5, color: 'var(--obs-muted)', marginBottom: 5 }}>
-            高频关系筛选（点击切换）
-          </div>
-          <Space size={6} wrap>
-            {relCounts.map(([rel, count], idx) => {
-              const color = COLORS[idx % COLORS.length]
-              const active = relationFilter === rel
-              return (
-                <button
-                  key={rel}
-                  type="button"
-                  onClick={() => {
-                    setPage(1)
-                    setRelationFilter(active ? null : rel)
-                  }}
-                  className="obs-pill"
-                  style={{
-                    cursor: 'pointer',
-                    borderColor: active ? color : undefined,
-                    background: active ? `${color}28` : undefined,
-                  }}
-                >
-                  <i
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: '50%',
-                      background: color,
-                      display: 'inline-block',
-                    }}
-                  />
-                  {short(rel, 8)} {count}
-                </button>
-              )
-            })}
-            {relationFilter && (
-              <Button
-                size="small"
-                type="link"
-                onClick={() => {
-                  setPage(1)
-                  setRelationFilter(null)
-                }}
-              >
-                清除
-              </Button>
-            )}
-          </Space>
-        </div>
-        <div className="obs-card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: 12, color: 'var(--obs-muted)' }}>当前实体度数</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: '#60a5fa' }}>
-            {degree.get(selected) ?? 0}
-          </div>
-        </div>
-      </div>
-
-      {/* Community Clustering Strip */}
-      {communities.length > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            overflowX: 'auto',
-            marginBottom: 12,
-            paddingBottom: 2,
-          }}
-        >
-          <span style={{ fontSize: 12, color: 'var(--obs-muted)', whiteSpace: 'nowrap' }}>
-            <ClusterOutlined /> GraphRAG 社区聚类：
-          </span>
-          {communities.map((c) => {
-            const color = COLORS[c.id % COLORS.length]
-            const active = selected === c.hub
-            return (
-              <Tooltip
-                key={c.id}
-                title={`核心文档：${c.documents.slice(0, 3).join('、')} · ${c.edge_count} 条边`}
-              >
-                <button
-                  type="button"
-                  onClick={() => selectNode(c.hub)}
-                  className="obs-pill"
-                  style={{
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    borderColor: active ? color : undefined,
-                    background: active ? `${color}24` : undefined,
-                  }}
-                >
-                  <i
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: '50%',
-                      background: color,
-                      display: 'inline-block',
-                    }}
-                  />
-                  {short(c.hub, 10)} ({c.node_count})
-                </button>
-              </Tooltip>
-            )
-          })}
+      {nodes.length > 0 && (
+        <div className="obs-toolbar" style={{ marginTop: 0 }}>
+          <Select
+            showSearch
+            aria-label="中心实体"
+            value={selected}
+            onChange={selectNode}
+            style={{ width: 220 }}
+            placeholder="中心实体"
+            options={nodes
+              .slice(0, 300)
+              .map((n) => ({ value: n, label: `${n}（${degree.get(n)}）` }))}
+          />
+          <Select
+            allowClear
+            aria-label="按关系筛选"
+            value={relationFilter}
+            onChange={(v) => {
+              setPage(1)
+              setRelationFilter(v ?? null)
+            }}
+            style={{ width: 170 }}
+            placeholder="全部关系"
+            options={relCounts.map(([rel, count]) => ({ value: rel, label: `${rel}（${count}）` }))}
+          />
+          <Select
+            showSearch
+            allowClear
+            aria-label="查找到另一实体的路径"
+            value={pathTarget}
+            onChange={(v) => setPathTarget(v ?? null)}
+            style={{ width: 220 }}
+            placeholder="查找到另一实体的路径"
+            options={nodes
+              .slice(0, 300)
+              .filter((n) => n !== selected)
+              .map((n) => ({ value: n, label: n }))}
+          />
+          <Segmented<'force' | 'radial'>
+            value={layoutMode}
+            onChange={(v) => {
+              setDragOverrides({})
+              setLayoutMode(v)
+            }}
+            options={[
+              { value: 'force', label: '自由布局' },
+              { value: 'radial', label: '环形布局' },
+            ]}
+          />
         </div>
       )}
 
-      {/* Shortest Path Banner */}
-      {pathTarget && pathQuery.data && (
-        <div
-          className="obs-card"
-          style={{
-            marginBottom: 12,
-            padding: '10px 14px',
-            borderColor: pathQuery.data.found ? 'rgba(245,158,11,0.55)' : undefined,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <Space wrap size={6}>
-              <Tag color={pathQuery.data.found ? 'gold' : 'default'} icon={<NodeIndexOutlined />} style={{ margin: 0 }}>
-                {pathQuery.data.found ? `最短路径 · ${pathQuery.data.hops} 跳` : '5 跳内无连通路径'}
-              </Tag>
-              {pathQuery.data.found &&
-                pathQuery.data.steps.map((st, idx) => (
-                  <span key={idx} style={{ fontSize: 12.5, color: 'var(--obs-text)' }}>
-                    <strong>{st.from}</strong>
-                    <span style={{ color: '#fbbf24', margin: '0 4px' }}>—{st.relation}→</span>
-                    {idx === pathQuery.data!.steps.length - 1 && <strong>{st.to}</strong>}
-                  </span>
-                ))}
-            </Space>
-            <Button size="small" type="link" onClick={() => setPathTarget(null)}>
-              关闭路径
-            </Button>
-          </div>
+      {communities.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+          {communities.map((c) => (
+            <Tooltip
+              key={c.id}
+              title={`来自 ${c.documents.slice(0, 3).join('、')}，${c.edge_count} 条关系`}
+            >
+              <button
+                type="button"
+                onClick={() => selectNode(c.hub)}
+                className={`obs-pill ${selected === c.hub ? 'active' : ''}`}
+              >
+                <i className="obs-swatch" style={{ background: communityColor(c.id) }} />
+                {short(c.hub, 12)} {c.node_count}
+              </button>
+            </Tooltip>
+          ))}
         </div>
+      )}
+
+      {pathTarget && pathQuery.data && (
+        <p style={{ margin: '0 0 14px', lineHeight: 1.8 }}>
+          {pathQuery.data.found ? (
+            <>
+              {pathQuery.data.hops} 步可达：
+              {pathQuery.data.steps.map((st, idx) => (
+                <span key={idx}>
+                  <strong>{st.from}</strong>
+                  <span className="obs-relation-name"> {st.relation} → </span>
+                  {idx === pathQuery.data!.steps.length - 1 && <strong>{st.to}</strong>}
+                </span>
+              ))}
+            </>
+          ) : (
+            `「${selected}」和「${pathTarget}」在 5 步内没有关联。`
+          )}
+        </p>
       )}
 
       {query.isLoading ? (
@@ -530,14 +459,14 @@ export function GraphPage() {
       ) : query.isError ? (
         <Alert type="error" title="知识图谱加载失败" />
       ) : !nodes.length ? (
-        <div className="obs-card">
-          <Empty description="当前知识库暂无图谱实体，请先导入文档" />
+        <div className="obs-empty">
+          这个知识库还没有提取出实体。上传内容较丰富的文档后，图谱会自动生成。
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 14 }}>
+        <div className="obs-graph-layout">
           <div
             className="obs-graph-canvas"
-            style={{ height: 'calc(100vh - 335px)', minHeight: 460, cursor: 'grab', userSelect: 'none' }}
+            style={{ height: 'calc(100vh - 250px)', minHeight: 460, cursor: 'grab', userSelect: 'none' }}
             onWheel={(e) => {
               e.preventDefault()
               const delta = e.deltaY < 0 ? 0.12 : -0.12
@@ -557,80 +486,18 @@ export function GraphPage() {
               }
             }}
           >
-            {/* Top Controls */}
-            <div
-              style={{
-                position: 'absolute',
-                top: 12,
-                left: 12,
-                right: 12,
-                zIndex: 5,
-                display: 'flex',
-                gap: 8,
-                alignItems: 'center',
-                flexWrap: 'wrap',
-              }}
-            >
-              <Select
-                showSearch
-                size="small"
-                value={selected}
-                onChange={selectNode}
-                style={{ width: 200 }}
-                placeholder="中心实体"
-                options={nodes.slice(0, 300).map((n) => ({ value: n, label: `${n} (${degree.get(n)})` }))}
-              />
-              <Select
-                showSearch
-                allowClear
-                size="small"
-                value={pathTarget}
-                onChange={(v) => setPathTarget(v ?? null)}
-                style={{ width: 190 }}
-                placeholder="路径追踪到目标实体…"
-                options={nodes
-                  .slice(0, 300)
-                  .filter((n) => n !== selected)
-                  .map((n) => ({ value: n, label: n }))}
-              />
-              <Segmented
-                size="small"
-                value={layoutMode}
-                onChange={(v) => {
-                  setDragOverrides({})
-                  setLayoutMode(v as 'force' | 'radial')
-                }}
-                options={[
-                  { value: 'force', label: '力导向' },
-                  { value: 'radial', label: '同心辐射' },
-                ]}
-              />
-              <Button size="small" icon={<CompressOutlined />} onClick={resetView}>
-                适配全图
-              </Button>
-              <span className="obs-pill" style={{ marginLeft: 'auto', fontSize: 11.5 }}>
-                <ApartmentOutlined /> 子图 {subNodes.length} 点 · {subEdges.length} 边 · {Math.round(zoom * 100)}%
-              </span>
+            <div className="obs-graph-hint">
+              显示 {subNodes.length} 个实体、{subEdges.length} 条关系。滚轮缩放，拖动可移动。
             </div>
-
-            {/* Zoom Buttons */}
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 12,
-                right: 12,
-                zIndex: 5,
-                display: 'flex',
-                gap: 6,
-              }}
-            >
+            <div className="obs-graph-zoom">
+              <Button onClick={resetView}>复位</Button>
               <Button
-                size="small"
+                aria-label="缩小"
                 icon={<MinusOutlined />}
                 onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
               />
               <Button
-                size="small"
+                aria-label="放大"
                 icon={<PlusOutlined />}
                 onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.15).toFixed(2))))}
               />
@@ -659,9 +526,6 @@ export function GraphPage() {
                   const onPath = pathEdgeSet.has(`${e.source}||${e.target}`)
                   const isHoverRelated =
                     hoveredNode != null && (e.source === hoveredNode || e.target === hoveredNode)
-                  const stroke = onPath
-                    ? '#fbbf24'
-                    : relColorMap.get(e.relation) ?? 'rgba(148,163,184,0.45)'
                   const mx = (p1.x + p2.x) / 2
                   const my = (p1.y + p2.y) / 2
                   return (
@@ -671,17 +535,20 @@ export function GraphPage() {
                         y1={p1.y}
                         x2={p2.x}
                         y2={p2.y}
-                        stroke={stroke}
-                        strokeWidth={onPath ? 3.2 : isHoverRelated ? 2.2 : 1.2}
-                        opacity={onPath ? 1 : hoveredNode && !isHoverRelated ? 0.16 : 0.62}
+                        className={`obs-graph-edge ${onPath || isHoverRelated ? 'on-path' : ''}`}
+                        strokeWidth={onPath ? 2.5 : 1.2}
+                        opacity={hoveredNode && !onPath && !isHoverRelated ? 0.25 : 1}
                       />
                       {(onPath || isHoverRelated || (e.source === selected && subEdges.length <= 24)) && (
                         <text
                           x={mx}
                           y={my - 4}
                           textAnchor="middle"
-                          fontSize="9.5"
-                          fill={onPath ? '#fde68a' : 'var(--obs-muted)'}
+                          fontSize="10"
+                          fill="var(--obs-muted)"
+                          stroke="var(--obs-surface)"
+                          strokeWidth={3}
+                          paintOrder="stroke"
                           style={{ pointerEvents: 'none' }}
                         >
                           {short(e.relation, 7)}
@@ -697,11 +564,8 @@ export function GraphPage() {
                   if (!p) return null
                   const isCenter = n.id === selected
                   const onPath = pathNodeSet.has(n.id)
-                  const color = isCenter
-                    ? '#2563eb'
-                    : onPath
-                      ? '#f59e0b'
-                      : COLORS[n.community % COLORS.length] ?? '#10b981'
+                  const emphasized = isCenter || onPath
+                  const color = communityColor(n.community)
                   const r = isCenter ? 22 : n.hop === 1 ? Math.min(15, 9 + Math.log2(n.degree + 1) * 1.8) : 8.5
                   const label = short(n.id, isCenter ? 12 : 9)
                   const dimmed =
@@ -737,36 +601,25 @@ export function GraphPage() {
                         selectNode(n.id)
                       }}
                     >
-                      <title>{`${n.id}（度数 ${n.degree} · 社区 #${n.community + 1}，拖拽可移动，点击设为中心）`}</title>
-                      {(isCenter || onPath) && (
-                        <circle cx={p.x} cy={p.y} r={r + 5} fill={color} opacity="0.22" />
-                      )}
+                      <title>{`${n.id}，${n.degree} 条关系。点击设为中心`}</title>
                       <circle
                         cx={p.x}
                         cy={p.y}
                         r={r}
                         fill={color}
-                        stroke={isCenter || onPath ? '#fef08a' : 'rgba(255,255,255,0.65)'}
-                        strokeWidth={isCenter || onPath ? 2.4 : 1.2}
-                      />
-                      <rect
-                        x={p.x - label.length * 4.5 - 6}
-                        y={p.y + r + 3}
-                        width={label.length * 9 + 12}
-                        height={16}
-                        rx={8}
-                        fill="var(--obs-surface)"
-                        stroke={onPath ? '#f59e0b' : 'var(--obs-border)'}
-                        strokeWidth="0.8"
-                        opacity="0.92"
+                        stroke={emphasized ? 'var(--obs-text-strong)' : 'var(--obs-surface)'}
+                        strokeWidth={2}
                       />
                       <text
                         x={p.x}
                         y={p.y + r + 14}
                         textAnchor="middle"
-                        fontSize="10"
-                        fontWeight={isCenter || onPath ? 700 : 500}
-                        fill={isCenter || onPath ? 'var(--obs-text-strong)' : 'var(--obs-text)'}
+                        fontSize={isCenter ? 13 : 11}
+                        fontWeight={emphasized ? 600 : 400}
+                        fill={emphasized ? 'var(--obs-text-strong)' : 'var(--obs-text)'}
+                        stroke="var(--obs-surface)"
+                        strokeWidth={3}
+                        paintOrder="stroke"
                       >
                         {label}
                       </text>
@@ -777,84 +630,42 @@ export function GraphPage() {
             </svg>
           </div>
 
-          {/* Right Entity Inspector */}
-          <aside className="obs-card" style={{ height: 'calc(100vh - 335px)', minHeight: 460, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div className="obs-sec-head" style={{ marginBottom: 10 }}>
-              <span className="obs-sec-title" style={{ wordBreak: 'break-all' }}>
-                {selected}
-              </span>
-              <Tag color="blue" style={{ margin: 0 }}>
-                {area.data?.total ?? 0} 条关系
-              </Tag>
-            </div>
-            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {area.isLoading ? (
-                <Skeleton active paragraph={{ rows: 5 }} />
-              ) : incident.length === 0 ? (
-                <Empty description="暂无匹配关系" />
-              ) : (
-                incident.map((f) => {
-                  const other = f.subject === selected ? f.target : f.subject
-                  const dir = f.subject === selected ? '→' : '←'
-                  return (
-                    <div
-                      key={f.id}
-                      style={{
-                        background: 'var(--obs-surface-2)',
-                        border: '1px solid var(--obs-border)',
-                        borderRadius: 8,
-                        padding: '8px 10px',
-                        fontSize: 12,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
-                        <Tag color="cyan" style={{ margin: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {dir} {f.relation}
-                        </Tag>
-                        <button
-                          type="button"
-                          onClick={() => selectNode(other)}
-                          style={{
-                            background: 'none',
-                            border: 0,
-                            padding: 0,
-                            color: '#60a5fa',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                          }}
-                        >
-                          {other}
-                        </button>
-                      </div>
-                      {f.summary && (
-                        <div style={{ color: 'var(--obs-muted)', lineHeight: 1.5, marginBottom: 6 }}>
-                          {f.summary}
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                        <span
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--obs-muted)',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          title={f.name}
-                        >
-                          {f.name}
-                        </span>
-                        <EvidenceButton
-                          documentId={f.document_id}
-                          chunkId={f.chunk_id}
-                        />
-                      </div>
+          <aside style={{ maxHeight: 'calc(100vh - 250px)', minHeight: 0, overflowY: 'auto' }}>
+            <h2 className="obs-sec-title" style={{ overflowWrap: 'anywhere' }}>
+              {selected}
+            </h2>
+            <p className="obs-sec-note" style={{ margin: '2px 0 12px' }}>
+              {area.data?.total ?? 0} 条关系
+            </p>
+            {area.isLoading ? (
+              <Skeleton active paragraph={{ rows: 5 }} />
+            ) : incident.length === 0 ? (
+              <div className="obs-empty">没有符合条件的关系。</div>
+            ) : (
+              incident.map((f) => {
+                const outgoing = f.subject === selected
+                const other = outgoing ? f.target : f.subject
+                return (
+                  <div key={f.id} className="obs-relation">
+                    <div>
+                      <span className="obs-relation-name">
+                        {outgoing ? `${f.relation} → ` : `← ${f.relation} `}
+                      </span>
+                      <button type="button" className="obs-link" onClick={() => selectNode(other)}>
+                        {other}
+                      </button>
                     </div>
-                  )
-                })
-              )}
-            </div>
+                    {f.summary && <div style={{ fontSize: 13 }}>{f.summary}</div>}
+                    <div className="obs-source-meta" style={{ display: 'flex', gap: 10 }}>
+                      <span className="obs-row-title" style={{ fontSize: 12, color: 'inherit' }}>
+                        {f.name}
+                      </span>
+                      <EvidenceButton documentId={f.document_id} chunkId={f.chunk_id} />
+                    </div>
+                  </div>
+                )
+              })
+            )}
             {(area.data?.total ?? 0) > 100 && (
               <div style={{ paddingTop: 10, borderTop: '1px solid var(--obs-border)', textAlign: 'right' }}>
                 <Pagination

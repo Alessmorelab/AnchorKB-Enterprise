@@ -9,6 +9,7 @@ from app.core.scope import base_id
 from app.db.repositories.chunk_repo import _permission_where, _published
 from app.db.session import AsyncSessionLocal
 from app.ingestion.local import terms
+from app.retrieval.generic import tenant_name
 from app.retrieval.vector_retriever import RetrievedChunk
 
 
@@ -75,7 +76,7 @@ async def valid_projections(db, tags, quotes):
 
 def general_policy(question, ranked, heads, library_name=""):
     """未指定单位的员工政策优先适用范围明确的通用手册，显式实体/版本/职级不套用此默认。"""
-    tenant = re.split(r"[·｜|：: /]", library_name)[0]
+    tenant = tenant_name(library_name)
     if len(tenant) >= 2 and tenant in question:
         return None
     if not re.search(r"IT\s*服务", question, re.I) and re.search(

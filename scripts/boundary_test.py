@@ -16,7 +16,12 @@ with ExitStack() as stack:
         stack,
         admin,
         "users",
-        json=dict(username=marker, password=pwd, display_name="权限测试"),
+        json=dict(
+            username=marker,
+            password=pwd,
+            display_name="权限测试",
+            must_change_password=False,
+        ),
     )
     uid = account.split("/")[-1]
     reader = login(stack, marker, pwd)

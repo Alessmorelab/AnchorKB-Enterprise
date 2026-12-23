@@ -7,12 +7,16 @@
 """
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from uuid import UUID, uuid4
-from app.core.scope import base_id
+from app.core.scope import base_id, request_id
 from app.services.knowledge import lock, prepare_facts, save_facts
 
 from langchain_core.documents import Document as LangChainDocument
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import Document, DocumentChunk, DocumentStatus
 from app.db.repositories.chunk_repo import DocumentChunkRepository
@@ -26,39 +30,54 @@ from app.storage.file_service import get_file_service
 logger = get_logger(__name__)
 
 
+class TaskSuperseded(Exception):
+    """任务已被回收或取代，当前 Worker 不得再写入。"""
+
+
+async def _claim(task_id: UUID) -> bool:
+    request_id.set(f"task-{str(task_id)[:8]}")  # 同一任务的日志可以一起检索
+    async with AsyncSessionLocal() as session, session.begin():
+        return await IngestionTaskRepository(session).claim(task_id)
+
+
+@asynccontextmanager
+async def _owned(document_id: UUID, task_id: UUID) -> AsyncIterator[AsyncSession]:
+    """短事务：先锁文档再锁任务，确认任务仍归当前 Worker 后才允许写入。"""
+    async with AsyncSessionLocal() as session, session.begin():
+        await session.get(Document, document_id, with_for_update=True)
+        if not await IngestionTaskRepository(session).lock_running(task_id):
+            raise TaskSuperseded
+        yield session
+
+
 async def _set_status(
-    document_id: UUID,
-    status: DocumentStatus,
-    *,
-    error_message: str | None = None,
+    document_id: UUID, task_id: UUID, status: DocumentStatus
 ) -> None:
     """状态变更独立事务：避免长事务、保证前端轮询能立即看到中间态。"""
-    async with AsyncSessionLocal() as session:
-        repo = DocumentRepository(session)
-        await repo.update_status(document_id, status, error_message=error_message)
-        await session.commit()
+    async with _owned(document_id, task_id) as session:
+        await DocumentRepository(session).update_status(document_id, status)
 
 
-async def _mark_task(task_id: UUID, *, running: bool = False) -> None:
-    async with AsyncSessionLocal() as session:
-        repo = IngestionTaskRepository(session)
-        if running:
-            await repo.mark_running(task_id)
-        await session.commit()
+@asynccontextmanager
+async def _heartbeat(task_id: UUID) -> AsyncIterator[None]:
+    """处理期间持续上报存活。解析在线程中执行，不会阻塞事件循环。"""
 
+    async def beat() -> None:
+        while True:
+            await asyncio.sleep(settings.ingestion_heartbeat_seconds)
+            try:
+                async with AsyncSessionLocal() as session, session.begin():
+                    await IngestionTaskRepository(session).heartbeat(task_id)
+            except Exception:
+                logger.warning("ingestion heartbeat failed", exc_info=True)
 
-async def _mark_task_failed(task_id: UUID, error_message: str) -> None:
-    async with AsyncSessionLocal() as session:
-        repo = IngestionTaskRepository(session)
-        await repo.mark_failed(task_id, error_message)
-        await session.commit()
-
-
-async def _mark_task_success(task_id: UUID) -> None:
-    async with AsyncSessionLocal() as session:
-        repo = IngestionTaskRepository(session)
-        await repo.mark_success(task_id)
-        await session.commit()
+    task = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 async def _set_task_total(task_id: UUID, total: int) -> None:
@@ -81,8 +100,6 @@ async def _embed_with_progress(texts: list[str], task_id: UUID) -> list[list[flo
     LangChain `OpenAIEmbeddings.aembed_documents` 内部也会分批，但回调粒度藏在
     SDK 里；这里手动分批是为了让 `progress_done` 跟着每个批次走，前端轮询有连续反馈。
     """
-    from app.core.config import settings
-
     if not texts:
         return []
     embeddings_client = embedder.get_embeddings()
@@ -98,24 +115,29 @@ async def _embed_with_progress(texts: list[str], task_id: UUID) -> list[list[flo
 
 async def _run_ingest(document_id: UUID, task_id: UUID) -> None:
     """首次入库：全量解析 → 切分 → embedding → 写库。"""
+    if not await _claim(task_id):
+        logger.warning("ingest skipped, task not pending: %s", task_id)
+        return
     logger.info("ingest start: document_id=%s task_id=%s", document_id, task_id)
-    await _mark_task(task_id, running=True)
+    async with _heartbeat(task_id):
+        await _ingest(document_id, task_id)
 
+
+async def _ingest(document_id: UUID, task_id: UUID) -> None:
     try:
         async with AsyncSessionLocal() as session:
+            # 任务行随文档级联删除，领取成功后文档仍可能被删，由 _owned 统一拦截
             document = await session.get(Document, document_id)
             if document is None:
-                logger.warning("document not found, skip ingest: %s", document_id)
-                await _mark_task_failed(task_id, "文档不存在")
-                return
+                raise TaskSuperseded
             object_key = document.cos_object_key
             filename = document.name
 
-        await _set_status(document_id, DocumentStatus.PARSING)
+        await _set_status(document_id, task_id, DocumentStatus.PARSING)
         content = await get_file_service().download(object_key)
         parsed = await parser.parse(filename, content)
 
-        await _set_status(document_id, DocumentStatus.INDEXING)
+        await _set_status(document_id, task_id, DocumentStatus.INDEXING)
         chunks = splitter.split(parsed)
         if not chunks:
             raise ValueError("切分后没有任何 chunk，请检查文档内容")
@@ -125,32 +147,40 @@ async def _run_ingest(document_id: UUID, task_id: UUID) -> None:
             [c.page_content for c in chunks], task_id
         )
 
-        async with AsyncSessionLocal() as session:
-            chunk_repo = DocumentChunkRepository(session)
-            await chunk_repo.bulk_add(
+        async with _owned(document_id, task_id) as session:
+            await DocumentChunkRepository(session).bulk_add(
                 [
                     _make_chunk(document_id, c, vec)
                     for c, vec in zip(chunks, embeddings, strict=True)
                 ]
             )
-            await session.commit()
 
-        await compile_document(document_id, publish=True)
-        await _mark_task_success(task_id)
+        await compile_document(document_id, publish=True, task_id=task_id)
         logger.info("ingest done: document_id=%s chunks=%d", document_id, len(chunks))
 
+    except TaskSuperseded:
+        logger.warning("ingest superseded: document_id=%s", document_id)
     except Exception as exc:
         logger.exception("ingest failed: document_id=%s", document_id)
         message = str(exc).strip() or exc.__class__.__name__
-        await _set_status(
-            document_id, DocumentStatus.FAILED, error_message=message[:500]
-        )
-        await _mark_task_failed(task_id, message)
+        with suppress(TaskSuperseded):
+            async with _owned(document_id, task_id) as session:
+                await DocumentRepository(session).update_status(
+                    document_id, DocumentStatus.FAILED, error_message=message[:500]
+                )
+                await IngestionTaskRepository(session).mark_failed(task_id, message)
 
 
 async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
     """准备阶段不改线上版本。发布事务同时切换元数据、切片、图谱和任务状态。"""
-    await _mark_task(task_id, running=True)
+    if not await _claim(task_id):
+        logger.warning("reindex skipped, task not pending: %s", task_id)
+        return
+    async with _heartbeat(task_id):
+        await _reindex(document_id, task_id)
+
+
+async def _reindex(document_id: UUID, task_id: UUID) -> None:
     try:
         async with AsyncSessionLocal() as session:
             doc = await session.get(Document, document_id)
@@ -198,6 +228,8 @@ async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
             doc = await session.get(Document, document_id, with_for_update=True)
             if not doc or doc.pending != staged:
                 raise ValueError("版本冲突")
+            if not await IngestionTaskRepository(session).lock_running(task_id):
+                raise TaskSuperseded
             repo = DocumentChunkRepository(session)
             await repo.delete_by_ids(
                 [c.id for queue in previous.values() for c in queue]
@@ -232,15 +264,20 @@ async def _run_reindex(document_id: UUID, task_id: UUID) -> None:
             await session.flush()
             await save_facts(session, doc, facts, {c.id for c in inserts})
             await IngestionTaskRepository(session).mark_success(task_id)
+    except TaskSuperseded:
+        logger.warning("reindex superseded: %s", document_id)
     except Exception as exc:
         logger.exception("reindex failed: %s", document_id)
-        async with AsyncSessionLocal() as session, session.begin():
-            doc = await session.get(Document, document_id, with_for_update=True)
-            if doc and doc.pending and doc.pending["task"] == str(task_id):
-                doc.pending = None
-            elif doc and doc.status == "parsing" and not doc.pending:
-                doc.status = "failed"
-            await IngestionTaskRepository(session).mark_failed(task_id, str(exc)[:400])
+        with suppress(TaskSuperseded):
+            async with _owned(document_id, task_id) as session:
+                doc = await session.get(Document, document_id)
+                if doc and doc.pending and doc.pending["task"] == str(task_id):
+                    doc.pending = None
+                elif doc and doc.status == "parsing" and not doc.pending:
+                    doc.status = "failed"
+                await IngestionTaskRepository(session).mark_failed(
+                    task_id, str(exc)[:400]
+                )
 
 
 def _make_chunk(

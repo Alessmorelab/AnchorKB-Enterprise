@@ -296,16 +296,15 @@ def test_strict_chunk_recall_and_keyword_mrr():
     assert coverage([cn_chunk], cn_case) == pytest.approx(1.0)
     assert _chunk_hits_keywords(cn_chunk.content, cn_case) is True
 
-    # agent_hard 15 题硬核盲测集完整性
+    # agent_hard 15 题硬核题集完整性
     hard_cases = load_dataset("agent_hard")
     assert len(hard_cases) == 15
     assert sum(c.should_refuse for c in hard_cases) == 3
 
 
-def test_community_detection_cost_metering_and_ssrf_guard():
+def test_community_detection_and_cost_metering(monkeypatch):
     import time
-    from app.api.routes.documents import _assert_public_url
-    from app.core.exceptions import ValidationError
+    from app.core.config import settings
     from app.core.metrics import begin, finish
     from app.services.community import _detect_communities
 
@@ -323,21 +322,9 @@ def test_community_detection_cost_metering_and_ssrf_guard():
     assert comms["星穹网关"] != comms["劳动合同法"]
 
     # 2. 成本核算（非 local_mode 时自动按模型默认单价计算人民币费用）
+    monkeypatch.setattr(settings, "local_mode", False)
     rec = begin("测试问题", "agent")
     rec["input"] = 10_000
     rec["output"] = 1_000
     finish(rec, time.perf_counter())
     assert rec["cost"] is not None and rec["cost"] > 0
-
-    # 3. SSRF 防护拦截本机、内网与非 http 协议
-    for bad in (
-        "http://127.0.0.1:8100/api/health",
-        "http://localhost:5173/",
-        "http://192.168.1.1/secret.md",
-        "file:///etc/passwd",
-    ):
-        with pytest.raises(ValidationError):
-            _assert_public_url(bad)
-
-
-

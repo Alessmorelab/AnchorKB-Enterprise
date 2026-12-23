@@ -15,8 +15,7 @@ export function RequireAdmin() {
     return (
       <Result
         status="403"
-        title="403"
-        subTitle="此页面仅管理员可访问"
+        title="只有管理员可以查看"
       />
     )
   }

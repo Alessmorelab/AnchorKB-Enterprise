@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import base64
 import binascii
+import time
 from typing import Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from app.api.schemas.documents import DocumentStatusValue
+from app.core.config import settings
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
+from app.core.metrics import begin, finish
+from app.core.rate_limiter import get_rate_limiter, spend_daily_question
 from app.db.models import DocumentStatus
 from app.db.session import AsyncSessionLocal
 from app.mcp_server.auth import require_admin, resolve_current_user
@@ -36,6 +40,7 @@ from app.mcp_server.schemas import (
 from app.services.chat_service import ChatService
 from app.services.document_service import DocumentService
 from app.services.permission_service import compute_user_permission_tags, is_admin
+from app.services.usage import save_trace
 
 logger = get_logger(__name__)
 
@@ -43,6 +48,20 @@ logger = get_logger(__name__)
 def _viewer_tags(user) -> list[str] | None:  # type: ignore[no-untyped-def]
     """admin 视角传 None；普通用户传合并后的有效标签。与 REST 同口径。"""
     return None if is_admin(user) else compute_user_permission_tags(user)
+
+
+# 与 REST ChatRequest.question 的长度限制一致
+_MAX_QUESTION_CHARS = 2000
+
+
+async def _enforce_rate_limit(user) -> None:  # type: ignore[no-untyped-def]
+    """与 REST 共用同一个计数窗口，换入口不能绕过限流。"""
+    if not settings.rate_limit_enabled:
+        return
+    try:
+        await get_rate_limiter().check(f"user:{user.id}")
+    except AppException as exc:
+        raise ToolError(exc.message) from exc
 
 
 def _to_tool_error(exc: Exception, *, default: str) -> ToolError:
@@ -96,13 +115,29 @@ def register_tools(mcp: FastMCP) -> None:
         question = question.strip()
         if not question:
             raise ToolError("question 不能为空")
+        if len(question) > _MAX_QUESTION_CHARS:
+            raise ToolError(f"question 不能超过 {_MAX_QUESTION_CHARS} 个字符")
+        await _enforce_rate_limit(user)
+        try:
+            await spend_daily_question(user.id)
+        except AppException as exc:
+            raise ToolError(exc.message) from exc
 
-        async with AsyncSessionLocal() as session:
-            service = ChatService(session)
-            try:
-                result = await service.answer_for_mcp(question, current_user=user)
-            except Exception as exc:
-                raise _to_tool_error(exc, default="问答处理失败") from exc
+        # 与页面提问记入同一份用量统计，否则外部调用的费用不可见
+        start = time.perf_counter()
+        trace = begin(question, "mcp")
+        try:
+            async with AsyncSessionLocal() as session:
+                result = await ChatService(session).answer_for_mcp(
+                    question, current_user=user
+                )
+            trace.update(status="ok", refused=result.refused)
+        except Exception as exc:
+            trace["status"] = "error"
+            raise _to_tool_error(exc, default="问答处理失败") from exc
+        finally:
+            finish(trace, start)
+            await save_trace(user.id, trace)
 
         citations = [
             MCPCitation(
@@ -143,6 +178,10 @@ def register_tools(mcp: FastMCP) -> None:
 
         if not filename.strip():
             raise ToolError("filename 不能为空")
+        # base64 体积约为原文件的 4/3，先按长度拒绝，避免解码超大内容
+        if len(content_base64) > (settings.upload_max_size_mb * 1024 * 1024 + 2) * 4 // 3 + 4:
+            raise ToolError(f"文件超过 {settings.upload_max_size_mb}MB 限制")
+        await _enforce_rate_limit(admin)
         try:
             content = base64.b64decode(content_base64, validate=True)
         except (binascii.Error, ValueError) as exc:

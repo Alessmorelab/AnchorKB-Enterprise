@@ -1,8 +1,8 @@
-"""PDF 按页记录证据框，Markdown 直接解码，其余格式使用 Docling。"""
+"""PDF 按页记录证据框，表格、演示文稿和文本直接读取，其余格式使用 Docling。"""
 
 import asyncio
 import io
-
+from pathlib import PurePath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -11,6 +11,7 @@ from langchain_core.documents import Document
 
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
+from app.ingestion import office
 
 logger = get_logger(__name__)
 
@@ -51,8 +52,6 @@ def _get_converter() -> "DocumentConverter":
 
 
 def _convert_sync(filename: str, content: bytes) -> str:
-    if filename.lower().endswith((".md", ".markdown")):
-        return content.decode("utf-8-sig")
     from docling.datamodel.base_models import DocumentStream
 
     source = DocumentStream(name=filename, stream=io.BytesIO(content))
@@ -67,12 +66,22 @@ async def parse(filename: str, content: bytes) -> list[Document]:
             from app.ingestion.pdf import extract
             pages = await asyncio.to_thread(extract, filename, content)
             if not pages:
-                raise ValueError("PDF 没有可提取的内容")
+                raise DocumentParseError("PDF 中没有可提取的文字")
             return pages
+        if PurePath(filename).suffix.lower() in office.SUPPORTED:
+            documents = await asyncio.to_thread(office.extract, filename, content)
+            if not documents:
+                raise DocumentParseError("文件中没有可提取的文字")
+            for document in documents:
+                document.metadata["source"] = filename
+            return documents
         markdown = await asyncio.to_thread(_convert_sync, filename, content)
+    except AppException:
+        raise
     except Exception as exc:
-        logger.exception("docling parse failed: %s", filename)
-        raise DocumentParseError(f"Docling 解析失败：{exc}") from exc
+        # 具体原因写入日志。第三方库的英文报错对上传者没有帮助
+        logger.exception("document parse failed: %s", filename)
+        raise DocumentParseError("无法读取文件内容，文件可能已损坏或加密") from exc
 
     if not markdown.strip():
         raise DocumentParseError("解析结果为空，文档可能损坏或不受支持")

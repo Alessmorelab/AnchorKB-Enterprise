@@ -1,7 +1,7 @@
 """MCP 工具的鉴权 helper。
 
-复用第 11 章的 JWT 体系：客户端走 `POST /api/auth/login` 拿到 token 后，
-通过 `Authorization: Bearer <token>` 头部带给 MCP server。
+客户端通过 `Authorization: Bearer <凭证>` 访问。凭证可以是用户在“账号”页创建的
+API 密钥（推荐，可设有效期并随时撤销），也可以是登录接口签发的令牌。
 
 实现说明：
 - Streamable HTTP 模式下，starlette 的 Request 已经被 SDK 透传到
@@ -11,26 +11,15 @@
   返回给外部 Agent；不区分"token 缺失 / 签名错 / 用户禁用"细节，避免侧信道
 """
 
-from uuid import UUID
-
 from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 
-from app.core.exceptions import AppException, UnauthorizedError
-from app.core.security import decode_access_token
-from app.db.models import User, UserStatus
-from app.db.repositories.user_repo import UserRepository
+from app.core.exceptions import AppException, PasswordChangeRequiredError
+from app.db.models import User
 from app.db.session import AsyncSessionLocal
+from app.services.credentials import resolve_user
+from app.services.library import authorize
 from app.services.permission_service import is_admin
-
-
-def _parse_bearer_token(authorization: str | None) -> str:
-    if not authorization:
-        raise UnauthorizedError("请先登录")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise UnauthorizedError("无效的访问凭证")
-    return token
 
 
 async def resolve_current_user(ctx: Context) -> User:
@@ -46,27 +35,15 @@ async def resolve_current_user(ctx: Context) -> User:
         raise ToolError("当前传输不支持鉴权")
 
     try:
-        token = _parse_bearer_token(request.headers.get("authorization"))
-        subject = decode_access_token(token)
-        user_id = UUID(subject)
-    except (AppException, ValueError) as exc:
-        # AppException 含 UnauthorizedError；ValueError 是 sub 非 UUID
-        raise ToolError(_user_facing_message(exc, default="无效的访问凭证")) from exc
-
-    async with AsyncSessionLocal() as session:
-        user = await UserRepository(session).get_by_id(user_id)
-
-    if user is None:
-        raise ToolError("用户不存在或已被删除")
-    if user.status != UserStatus.ACTIVE:
-        raise ToolError("账号已被禁用")
-    from app.services.library import authorize
-
-    try:
         async with AsyncSessionLocal() as session:
+            user = await resolve_user(session, request.headers.get("authorization"))
+            if user.must_change_password:
+                raise PasswordChangeRequiredError("请先在页面中设置新密码")
             await authorize(session, user, int(request.headers.get("x-kb-id", "1")))
-    except (ValueError, AppException) as exc:
-        raise ToolError("知识库不可访问") from exc
+    except ValueError as exc:
+        raise ToolError("X-KB-ID 必须是知识库编号") from exc
+    except AppException as exc:
+        raise ToolError(exc.message) from exc
     return user
 
 
@@ -74,10 +51,3 @@ def require_admin(user: User) -> None:
     """admin-only 工具入口处调用；非 admin 直接 ToolError。"""
     if not is_admin(user):
         raise ToolError("仅管理员可调用此工具")
-
-
-def _user_facing_message(exc: Exception, *, default: str) -> str:
-    """统一把 AppException.message 透出给 Agent；其它异常用兜底文案。"""
-    if isinstance(exc, AppException):
-        return exc.message
-    return default

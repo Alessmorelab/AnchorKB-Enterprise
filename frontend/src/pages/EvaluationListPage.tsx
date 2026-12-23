@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react'
-import { App, Button, Form, Input, Modal, Popconfirm, Select, Table, Tag } from 'antd'
+import { App, Button, Form, Input, Modal, Popconfirm, Select, Table } from 'antd'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { Link } from 'react-router-dom'
@@ -17,10 +17,10 @@ import {
 } from '@/api/evaluation'
 import type { EvaluationRunListItem } from '@/client/types.gen'
 
-const STATUS_TAG: Record<string, { color: string; label: string }> = {
-  running: { color: 'processing', label: '执行中' },
-  completed: { color: 'success', label: '已完成' },
-  failed: { color: 'error', label: '失败' },
+const STATUS_META: Record<string, { tone: string; label: string }> = {
+  running: { tone: 'warn', label: '运行中' },
+  completed: { tone: 'ok', label: '已完成' },
+  failed: { tone: 'bad', label: '失败' },
 }
 
 function pct(v: number | null | undefined) {
@@ -46,7 +46,7 @@ export function EvaluationListPage() {
       width: 120,
       render: (text, r) => (
         <span>
-          {text} <Tag>{r.dataset_size}</Tag>
+          {text}，{r.dataset_size} 题
         </span>
       ),
     },
@@ -55,46 +55,47 @@ export function EvaluationListPage() {
       dataIndex: 'status',
       width: 120,
       render: (status: string, r) => {
-        const tag = STATUS_TAG[status] ?? { color: 'default', label: status }
-        if (status === 'running') {
-          return (
-            <Tag color={tag.color}>
-              {tag.label} {r.progress_completed}/{r.progress_total}
-            </Tag>
-          )
-        }
-        return <Tag color={tag.color}>{tag.label}</Tag>
+        const meta = STATUS_META[status] ?? { tone: '', label: status }
+        return (
+          <span className={`obs-status ${meta.tone}`}>
+            {meta.label}
+            {status === 'running' && ` ${r.progress_completed}/${r.progress_total}`}
+          </span>
+        )
       },
     },
-    { title: 'Faithfulness', dataIndex: 'faithfulness', width: 110, render: pct },
-    { title: 'AnswerRel.', dataIndex: 'answer_relevancy', width: 110, render: pct },
-    { title: 'Ctx Prec.', dataIndex: 'context_precision', width: 110, render: pct },
-    { title: 'Ctx Recall', dataIndex: 'context_recall', width: 110, render: pct },
+    { title: '忠于原文', dataIndex: 'faithfulness', width: 110, render: pct },
+    { title: '切题程度', dataIndex: 'answer_relevancy', width: 110, render: pct },
+    { title: '检索精度', dataIndex: 'context_precision', width: 110, render: pct },
+    { title: '检索召回', dataIndex: 'context_recall', width: 110, render: pct },
     { title: '引用命中', dataIndex: 'citation_hit_rate', width: 100, render: pct },
     { title: '拒答正确', dataIndex: 'refusal_accuracy', width: 100, render: pct },
     {
       title: '平均耗时',
       dataIndex: 'avg_latency_ms',
       width: 110,
-      render: (v: number | null) => (v === null || v === undefined ? '—' : `${Math.round(v)} ms`),
+      render: (v: number | null) => (v === null || v === undefined ? '—' : `${(v / 1000).toFixed(2)}s`),
     },
     {
-      title: '首 token 延迟',
+      title: '首字延迟',
       dataIndex: 'avg_first_token_latency_ms',
       width: 120,
-      render: (v: number | null) => (v === null || v === undefined ? '—' : `${Math.round(v)} ms`),
+      render: (v: number | null) => (v === null || v === undefined ? '—' : `${(v / 1000).toFixed(2)}s`),
     },
     {
-      title: '操作',
-      width: 80,
+      title: '',
+      width: 60,
       render: (_, record) => <DeleteRunButton runId={record.id} runName={record.name} />,
     },
   ]
 
   return (
     <div>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0 }}>评测分析</h2>
+      <div className="obs-page-head">
+        <div className="obs-page-title">
+          <h1>历史评测</h1>
+          <span>用标注好的题目检查回答质量，可以逐题标记问题原因。</span>
+        </div>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
           新建评测
         </Button>
@@ -124,14 +125,14 @@ function DeleteRunButton({ runId, runName }: { runId: string; runName: string })
   return (
     <Popconfirm
       title={`删除评测 “${runName}”？`}
-      description="该 run 及其全部 case 都会被删除"
+      description="其中的全部题目结果会一并删除"
       okType="danger"
       onConfirm={async () => {
         await mutation.mutateAsync(runId)
         message.success('已删除')
       }}
     >
-      <Button type="text" danger icon={<DeleteOutlined />} />
+      <Button type="text" aria-label="删除评测" icon={<DeleteOutlined />} />
     </Popconfirm>
   )
 }
