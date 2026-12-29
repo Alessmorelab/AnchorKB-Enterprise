@@ -76,10 +76,21 @@ async def storage_ok() -> str:
     return f"本机磁盘，剩余 {usage.free / 1024**3:.0f} GB"
 
 
+# 容器频繁探活，容量统计仅在管理员打开状态页时执行。
+async def _database_ready(session: AsyncSession) -> None:
+    if await session.scalar(text("SELECT 1")) != 1:
+        raise RuntimeError("unexpected database response")
+
+
+async def _redis_ready() -> None:
+    if not await get_redis().ping():
+        raise RuntimeError("unexpected Redis response")
+
+
 async def ready(session: AsyncSession) -> bool:
     """能否接收请求。Worker 离线时问答仍可用，因此不影响就绪状态。"""
     results = await asyncio.gather(
-        _probe("数据库", lambda: database_ok(session)), _probe("Redis", redis_ok)
+        _probe("数据库", lambda: _database_ready(session)), _probe("Redis", _redis_ready)
     )
     return all(r["state"] == "ok" for r in results)
 
