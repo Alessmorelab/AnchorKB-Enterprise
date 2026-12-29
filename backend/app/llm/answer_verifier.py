@@ -18,7 +18,7 @@ from app.llm.numbers import derived_numbers, evaluate, mentions, unmatched_numbe
 from app.llm.scope_check import Scope, scope_issues
 from app.core.exceptions import VerificationUnavailableError
 from app.core.metrics import stage
-from app.core.scope import trace
+from app.core.scope import strategy, trace
 
 logger = logging.getLogger(__name__)
 
@@ -196,13 +196,28 @@ class AnswerVerifier:
         numbers = derived_numbers(answer, f"{question}\n" + "\n".join(sources.values()))
         try:
             steps = await _recalculate(question, sources) if numbers else []
+            # 多句重复引用同一长段时只发一份原文。每句仍有独立的证据白名单。
+            repeated = sum(len(c["evidence"]) for c in claims) > len(sources)
+            instructions = _VERIFY_SYSTEM
+            evidence = dict(
+                documents={str(i): chunks[i - 1].document_name for i in cited},
+                claims=claims,
+            )
+            if strategy.get() == "agent" and repeated:
+                instructions += (
+                    "\n本次原文按编号存放在 sources 中。每个 index 只能使用该项 "
+                    "evidence 数组列出的编号，禁止借用其他项的证据。"
+                )
+                evidence = dict(
+                    sources=sources,
+                    claims=[dict(c, evidence=list(c["evidence"])) for c in claims],
+                )
             report = await _ask(
                 Report,
-                _VERIFY_SYSTEM,
+                instructions,
                 dict(
                     question=question,
-                    documents={str(i): chunks[i - 1].document_name for i in cited},
-                    claims=claims,
+                    **evidence,
                     calculations=[
                         dict(meaning=s.meaning, value=round(vs[-1], 4))
                         for s, vs in steps

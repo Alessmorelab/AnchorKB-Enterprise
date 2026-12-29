@@ -36,6 +36,7 @@ from app.services.permission_service import (
 from app.services.semantic_cache_service import CachedAnswer, get_semantic_cache
 from app.workflows.graph import get_rag_graph
 from app.workflows.nodes import load_context, stream_generate
+from app.workflows.nodes.normalize_query import has_relative_year
 from app.workflows.rag_state import RAGState
 
 logger = get_logger(__name__)
@@ -572,7 +573,8 @@ class ChatService:
         - 关掉缓存或 embedding 失败时全部返回 (None, None)，主链路兜底
         - 未命中时返回 (None, embedding)，外层在 save 阶段可以直接复用
         """
-        if not settings.semantic_cache_enabled:
+        # 相对年份跨年会改变含义；语义缓存还可能把它与另一个明确年份的问法混用。
+        if not settings.semantic_cache_enabled or has_relative_year(question):
             return None, None
         try:
             embedding = await embedder.embed_query(question)
@@ -586,6 +588,8 @@ class ChatService:
             return None, None
         # 文档可能已经删除、重建、编辑或改了权限。仅复用仍可见且原文未变的引用。
         if cached:
+            if has_relative_year(cached.cached_question):
+                return None, embedding
             quotes = {
                 _safe_uuid(c.get("chunk_id")): c.get("quote") for c in cached.citations
             }

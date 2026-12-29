@@ -9,10 +9,12 @@
 `retrieval_top_k` 条交给后续 generate。这样召回阶段宁滥勿缺，精排阶段宁缺勿滥。
 """
 
+import asyncio
 import re
 from dataclasses import replace
 from app.core.config import settings
 from app.llm.reranker import get_reranker
+from app.retrieval.vector_retriever import RetrievedChunk
 from app.workflows.rag_state import RAGState
 
 
@@ -40,10 +42,10 @@ def _balance_by_groups(chunks, groups: list[list[str]], limit: int):
     if len(groups) <= 1 or not chunks:
         return chunks[:limit]
     by_id = {str(c.chunk_id): c for c in chunks}
-    picked: list = []
-    seen: set[str] = set()
+    # 首位供 judge_context 判断整题相关性。重复或重叠组命中同一条时只占一个位置。
+    picked = {chunks[0].chunk_id: chunks[0]}
     for group in groups:
-        candidates = [by_id[cid] for cid in group if cid in by_id and cid not in seen]
+        candidates = [by_id[cid] for cid in group if cid in by_id]
         if not candidates:
             continue
         best = max(
@@ -57,22 +59,31 @@ def _balance_by_groups(chunks, groups: list[list[str]], limit: int):
         if best.rerank_score is None or best.rerank_score >= max(
             0.18, settings.rerank_min_score * 0.65
         ):
-            picked.append(best)
-            seen.add(str(best.chunk_id))
+            picked[best.chunk_id] = best
         if len(picked) >= min(limit, 4):
             break
-    for c in chunks:
-        cid = str(c.chunk_id)
-        if cid in seen:
-            continue
-        picked.append(c)
-        seen.add(cid)
-        if len(picked) >= limit:
-            break
-    if picked and chunks and str(picked[0].chunk_id) != str(chunks[0].chunk_id):
-        top0_id = str(chunks[0].chunk_id)
-        picked = [chunks[0]] + [c for c in picked if str(c.chunk_id) != top0_id]
-    return picked[:limit]
+    picked.update((c.chunk_id, c) for c in chunks)
+    return list(picked.values())[:limit]
+
+
+def _cover_goals(
+    eligible: list[RetrievedChunk], rankings: list[list[RetrievedChunk]]
+) -> list[RetrievedChunk]:
+    """每个子问优先保留一条强命中。只调整顺序，不引入范围筛选已排除的内容。"""
+    if not eligible or not rankings:
+        return eligible
+    by_id = {c.chunk_id: c for c in eligible}
+    # 首位和精排分仍取自整题，不能用某个子问的高分放宽拒答阈值。
+    picked = {eligible[0].chunk_id: eligible[0]}
+    for ranking in rankings:
+        for hit in ranking:
+            if hit.rerank_score is None or hit.rerank_score < settings.rerank_min_score:
+                break
+            if hit.chunk_id in by_id:
+                picked[hit.chunk_id] = by_id[hit.chunk_id]
+                break
+    picked.update(by_id)
+    return list(picked.values())
 
 
 async def rerank(state: RAGState) -> RAGState:
@@ -133,18 +144,23 @@ async def rerank(state: RAGState) -> RAGState:
             limit=target_k,
         )
 
-    reranked = await get_reranker().rerank(state["query"], chunks)
-    final_list = (
-        _balance_by_groups(reranked, groups, target_k) if is_multi_agent else reranked
+    # 复合问题容易被某一个高频主题占满。与整题并发，复用同一批已授权候选。
+    # 各子问独立打分，不把不同查询的分数直接相加。服务失败时仍按整题排序。
+    queries = [state["query"]]
+    if is_multi_agent and len(sub_goals) > 1:
+        for goal in sub_goals[:4]:
+            goal = goal.strip()[:240]
+            if goal and goal not in queries:
+                queries.append(goal)
+    reranked, *per_goal = await asyncio.gather(
+        *(get_reranker().rerank(q, chunks) for q in queries)
     )
     from app.retrieval.evidence import refine
 
-    final_list = await refine(
-        final_list
-        if not is_multi_agent
-        else [*final_list, *[c for c in reranked if c not in final_list]],
-        state,
-    )
+    if is_multi_agent:
+        reranked = _balance_by_groups(reranked, groups, len(reranked))
+    final_list = await refine(reranked, state)
+    final_list = _cover_goals(final_list, per_goal)
     result = _top(final_list, limit=target_k)
     if strategy.get() in ("graph", "agent", "hybrid"):
         await expand_evidence(result["retrieved_chunks"], state)
@@ -159,7 +175,6 @@ async def expand_evidence(top, state):
     from app.db.session import AsyncSessionLocal
     from app.db.models import Document, DocumentChunk
     from app.db.repositories.chunk_repo import _permission_where, _published
-    from app.retrieval.vector_retriever import RetrievedChunk
     from app.ingestion.local import terms
     from app.core.metrics import stage
     import time
