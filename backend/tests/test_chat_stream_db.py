@@ -424,3 +424,32 @@ async def test_generic_terms_follow_library_name(monkeypatch):
 
     assert await generic.tenant_terms(Session()) == {"海风", "风物", "物流"}
     assert generic.is_year("2031") and not generic.is_year("2131x")
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_greeting_with_capability_question_skips_retrieval(db, pool, monkeypatch):
+    from app.services import chat_service
+
+    user, conversation = await add_user(db, tags=("财务",))
+    await add_document(db, "差旅制度.md", permission_tags=["财务"])
+    await add_document(db, "研发手册.md", permission_tags=["研发"])
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("助手介绍不应查询语义缓存或进入检索图")
+
+    monkeypatch.setattr(ChatService, "_try_cache_lookup", unexpected)
+    monkeypatch.setattr(chat_service, "get_rag_graph", unexpected)
+    question = "你好，你能做什么"
+    async with db() as session:
+        events = [
+            event
+            async for event in ChatService(session).stream_answer(
+                conversation.id, question, current_user=user
+            )
+        ]
+    answer = "".join(e["data"]["delta"] for e in events if e["event"] == "token")
+    assert events[-1]["event"] == "message_end" and not events[-1]["data"]["refused"]
+    assert "你好" in answer and "差旅制度" in answer and "研发手册" not in answer
+    assert not {"verify_result", "agent_step"} & {e["event"] for e in events}
+    assert await messages_of(db, conversation) == [("user", question), ("assistant", answer)]

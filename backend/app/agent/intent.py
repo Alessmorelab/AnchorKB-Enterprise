@@ -18,14 +18,18 @@ from app.core.scope import base_id
 from app.db.models import Document, Library
 from app.db.repositories.chunk_repo import _permission_where
 
-_GREETING_RE = re.compile(
-    r"^(?:你好|您好|嗨|哈喽|早上好|下午好|晚上好|在吗|在不在|hi|hello|hey|yo)[！!。.?？\s]*$",
+_GREETING_PREFIX = re.compile(
+    r"^(?:你好|您好|嗨|哈喽|哈啰|早上好|下午好|晚上好|在吗|在不在|(?:hi|hello|hey|yo)\b)"
+    r"[呀啊]?[，,。.!！?？：:、~～\s]*",
     re.IGNORECASE,
 )
 
 _CAPABILITY_RE = re.compile(
-    r"^(?:请问|想问下|问一下)?(?:你|系统|这个助手|这个知识库|ai|agent)?(?:能|可以|会|支持)(?:做什么|干什么|干嘛|帮我做什么|帮我干嘛|提供什么(?:功能|服务)|查什么|回答什么)(?:呢|呀|啊|吗)?[？?！!。.\s]*$"
-    r"|^(?:你是谁|介绍一下你自己|自我介绍|你有什么功能|功能介绍|怎么用|使用说明|帮助|help)[？?！!。.\s]*$",
+    r"(?:请问|想问下|问一下)?[，,\s]*"
+    r"(?:(?:你|系统|这个助手|这个知识库|ai|agent)?(?:能|可以|会|支持)"
+    r"(?:做些什么|做什么|干什么|干嘛|帮我做什么|帮我干嘛|提供什么(?:功能|服务)|查什么|回答什么)"
+    r"|你是谁|(?:帮我)?介绍一下你自己|自我介绍|你有(?:什么|哪些)功能|功能介绍|怎么用|使用说明|帮助|help)"
+    r"(?:呢|呀|啊|吗)?[？?！!。.\s]*",
     re.IGNORECASE,
 )
 
@@ -40,18 +44,21 @@ _CATALOG_RE = re.compile(
 class IntentReply:
     intent: str
     answer: str
-    step: dict
 
 
 def classify_conversational_intent(question: str) -> str | None:
     text = question.strip()
     if not text or len(text) > 40:
         return None
-    if _GREETING_RE.match(text):
-        return "greeting"
-    if _CAPABILITY_RE.match(text):
+    # 问候只作为前缀。剩余内容必须完整匹配，未匹配时原问题照常进入检索。
+    greeting = _GREETING_PREFIX.match(text)
+    if greeting:
+        text = text[greeting.end():]
+        if not text:
+            return "greeting"
+    if _CAPABILITY_RE.fullmatch(text):
         return "capability"
-    if _CATALOG_RE.match(text):
+    if _CATALOG_RE.fullmatch(text):
         return "catalog"
     return None
 
@@ -80,8 +87,6 @@ def _title(name: str) -> str:
 def _sample_questions(groups: dict[str, list[str]]) -> str:
     """用当前用户可见的文档生成示例，不同分类各取一份。"""
     titles = [_title(items[0]) for items in groups.values()][:3]
-    if not titles:
-        return "上传文档后，可以直接针对其中的内容提问。"
     questions = [f"《{titles[0]}》主要规定了什么？"]
     if len(titles) > 1:
         questions.append(f"《{titles[1]}》里有哪些关键数字和适用条件？")
@@ -103,6 +108,12 @@ async def try_handle_conversational_intent(
         await session.scalar(select(Library.name).where(Library.id == base_id.get()))
         or "企业知识库"
     )
+    if intent == "greeting":
+        return IntentReply(
+            intent=intent,
+            answer=f"你好！我是「{lib_name}」的问答助手。你想查什么？",
+        )
+
     where = _permission_where(permissions)
     doc_names = list(
         (
@@ -130,36 +141,18 @@ async def try_handle_conversational_intent(
         lines.append("")
         lines.append("你可以直接针对上述任意制度、财报表格、技术架构或法律法规提问，我会定位原文并附带可点击引用。")
         answer = "\n".join(lines)
-        reason = f"识别为知识库目录盘点请求，按 RBAC 权限汇总当前可见的 {len(doc_names)} 份文档"
     else:
-        cat_summary = "、".join(f"{cat}（{len(items)} 份）" for cat, items in groups.items())
-        greeting_prefix = "你好！" if intent == "greeting" else ""
         answer = (
-            f"{greeting_prefix}我是 **「{lib_name}」** 的企业级 AI 知识库 Agent 助手"
-            f"（当前按你的账号权限可检索 **{len(doc_names)} 份** 已编译文档）。\n\n"
-            f"### 我可以帮你做什么\n"
-            f"- **多文档跨制度推理**：自动将复杂问题拆解为多个子目标，并发检索制度、财报、架构与法规原文并综合解答；\n"
-            f"- **原文精准溯源（PDF 金框定位）**：每条关键结论均附带 `[N]` 引用编号，点击即可在右侧直接高亮定位 PDF 原页或段落；\n"
-            f"- **知识图谱与 Wiki 冲突感知**：遍历系统上下游依赖、团队归属，并自动提示待审批的组织/制度版本冲突；\n"
-            f"- **精确沙箱数值计算**：对财报同比、研发费用率、审批金额、折旧年限等数值自动调用计算器核对，避免算错数；\n"
-            f"- **RBAC 权限隔离与防幻觉核验**：严格按部门权限过滤可见内容，每句事实经过独立核验，知识库未覆盖的内容会诚实说明。\n\n"
-            f"### 当前权限可见的知识范围\n"
-            f"{cat_summary or '当前库暂无已就绪文档，请先在「文档资产」页面上传文档。'}\n\n"
-            f"### 你可以直接这样问我\n{_sample_questions(groups)}"
+            f"你好！我是「{lib_name}」的问答助手。"
+            "我可以帮你查制度、对比不同文件的规定，也能根据资料做计算。"
+            "点击回答里的引用编号，就能核对原文。"
         )
-        reason = f"识别为助手能力咨询/问候，基于当前权限可见的 {len(doc_names)} 份文档生成引导回复"
+        if doc_names:
+            answer += (
+                f"\n\n你当前可以查阅 **{len(doc_names)} 份文档**。试试这样问我：\n\n"
+                + _sample_questions(groups)
+            )
+        else:
+            answer += "\n\n当前知识库里还没有你可以查阅的就绪文档。"
 
-    step = {
-        "round": 1,
-        "action": "proceed",
-        "tool": "intent_router",
-        "thought": "检测到通用问候 / 助手能力或目录盘点意图，无需触发知识库拒答闸门",
-        "reason": reason,
-        "route": "original",
-        "query": question,
-        "observation": f"当前权限可见 {len(doc_names)} 份文档（{len(groups)} 个分类），已直接生成引导回复",
-        "sufficient": True,
-        "duration_ms": 5,
-        "status": "done",
-    }
-    return IntentReply(intent=intent, answer=answer, step=step)
+    return IntentReply(intent=intent, answer=answer)

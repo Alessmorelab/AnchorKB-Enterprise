@@ -320,8 +320,6 @@ class ChatService:
                     state["refused"] = False
                     state["route"] = "original"
                     state["query"] = question
-                    state["agent_steps"] = [intent_reply.step]
-                    verify_ok = VerifyResult(True, "助手能力引导与当前权限可见资产概览")
                     await self._persist_user_message(state, session)
                     yield {
                         "event": "message_start",
@@ -333,31 +331,18 @@ class ChatService:
                         },
                     }
                     yield {
-                        "event": "agent_step",
-                        "data": {"step": intent_reply.step},
-                    }
-                    yield {
                         "event": "query_route",
                         "data": _build_query_route_payload(state),
                     }
-                    yield {
-                        "event": "agent_steps",
-                        "data": {"steps": [intent_reply.step]},
-                    }
+                    # 固定引导和权限内目录没有执行检索或逐句核验，不发送模拟步骤或核验标记。
                     yield {"event": "citations", "data": {"citations": []}}
                     for offset in range(0, len(intent_reply.answer), 48):
                         yield {
                             "event": "token",
                             "data": {"delta": intent_reply.answer[offset : offset + 48]},
                         }
-                    yield {
-                        "event": "verify_result",
-                        "data": _build_verify_payload(
-                            verify_ok, replacement_answer=None
-                        ),
-                    }
                     await self._persist_assistant_message(
-                        state, session, verify_result=verify_ok
+                        state, session, verify_result=None
                     )
                     yield {
                         "event": "message_end",

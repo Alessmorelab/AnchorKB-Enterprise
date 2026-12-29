@@ -253,6 +253,26 @@ def test_conversational_intent_boundaries():
     assert classify_conversational_intent("你能做什么") == "capability"
     assert classify_conversational_intent("你可以帮我干嘛？") == "capability"
     assert classify_conversational_intent("知识库里有哪些文档？") == "catalog"
+    for text in (
+        "你好，你能做什么",
+        "您好！请问，你能做些什么？",
+        "Hello, 你是谁？",
+        "哈喽  你有什么功能",
+        "你好你可以帮我做什么？",
+        "你好，帮我介绍一下你自己",
+    ):
+        assert classify_conversational_intent(text) == "capability"
+    assert classify_conversational_intent("你好，知识库里有哪些文档？") == "catalog"
+    assert classify_conversational_intent("您好，") == "greeting"
+    # 只允许开场寒暄，不能吞掉后续的事实请求。
+    for text in (
+        "你好，出差能报多少？",
+        "您好，你能做什么？顺便查一下报销标准。",
+        "你好，知识库里有哪些文档涉及采购？",
+        "你好，系统怎么用公积金抵扣？",
+        "你好，明天会下雨吗？",
+    ):
+        assert classify_conversational_intent(text) is None
     # 业务事实与域外问题绝不误匹配
     assert classify_conversational_intent("明天北京天气怎么样") is None
     assert classify_conversational_intent("苹果公司2025年营收是多少") is None
