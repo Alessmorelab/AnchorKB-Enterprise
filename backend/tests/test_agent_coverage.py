@@ -191,19 +191,6 @@ async def test_only_successful_calculation_without_gaps_can_skip_reflection(
     assert len(model.calls) == 2
 
 
-def test_missing_topic_can_reenter_without_disturbing_the_primary_hit():
-    from dataclasses import replace
-    from app.agent.coverage import cover_missing_terms
-
-    ranked = [replace(hit(i), content="访客登记与园区预约") for i in range(1, 8)]
-    question = "访客如何预约？访客车辆在哪个入口领取通行证？"
-    assert cover_missing_terms(ranked, question, 5) == ranked
-    ranked[-1] = replace(ranked[-1], content="访客车辆在北入口领取通行证")
-    result = cover_missing_terms(ranked, question, 5)
-    assert result[:5] == [*ranked[:4], ranked[-1]]
-    assert result[5:] == ranked[4:6]
-
-
 def test_unavailable_data_is_not_a_positive_answer():
     from app.workflows.nodes.generate import Draft, Statement, render_draft
     from app.llm.prompts import REFUSAL_ANSWER
@@ -246,3 +233,25 @@ async def test_branch_evidence_requires_authorized_same_clause(db):
             .values(state="pending")
         )
         assert await _branch_evidence(session, question, ["人事"]) is None
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_procedure_evidence_only_supplements_visible_internal_documents(db):
+    from app.retrieval.evidence import _procedure_evidence
+    from tests.test_documents_db import add_document
+
+    await add_document(db, "数据法规.md", contents=["外发申请经审批后办理。"])
+    await add_document(
+        db,
+        "数据外发流程.md",
+        contents=["外发申请须经安全组审批。"],
+        permission_tags=["研发"],
+    )
+    async with db() as session:
+        internal = "按内部流程，外发申请如何审批？"
+        question = "法规如何规定？" + internal
+        assert not await _procedure_evidence(session, internal, ["研发"])
+        assert not await _procedure_evidence(session, question, [])
+        hit = await _procedure_evidence(session, question, ["研发"])
+        assert hit and hit.document_name == "数据外发流程.md"

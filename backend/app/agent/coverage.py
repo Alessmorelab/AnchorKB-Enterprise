@@ -25,35 +25,3 @@ def reserve_hits(
                 top.append(head[0])
                 break
     return [by_id[cid] for cid in top]
-
-
-def cover_missing_terms(
-    ranked: list[RetrievedChunk], question: str, limit: int
-) -> list[RetrievedChunk]:
-    """若多问的某一主题被相似片段挤出，给能补足原问实词的正文留一个位置。"""
-    from app.ingestion.local import terms
-    from app.retrieval.generic import TITLE_WORDS
-
-    if limit < 2 or len(ranked) <= limit:
-        return ranked
-    keys = {t for t in terms(question) - TITLE_WORDS if len(t) >= 2 and not t.isdigit()}
-    missing = keys.difference(*(terms(c.content) for c in ranked[:limit]))
-    if len(missing) < 3:
-        return ranked
-
-    def gain(c):
-        hits = terms(c.content) & keys
-        return len(hits & missing), len(hits)
-
-    best = max(ranked[limit:], key=gain)
-    novel, total = gain(best)
-    # 要求有多处字面依据，且候选本来就与其他问句条件有关。首位和其余相对顺序不变。
-    if novel < 3 or total <= novel:
-        return ranked
-    index = ranked.index(best, limit)
-    return [
-        *ranked[: limit - 1],
-        best,
-        *ranked[limit - 1 : index],
-        *ranked[index + 1 :],
-    ]

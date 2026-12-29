@@ -169,9 +169,15 @@ async def rerank(state: RAGState) -> RAGState:
             goal = goal.strip()[:240]
             if goal and goal != state["query"] and goal not in goals:
                 goals.append(goal)
+    # 子问只重排一份受限候选集。保留各工具的代表，避免把所有全文重复提交多次。
+    goal_chunks = chunks
+    if goals and len(chunks) > 18:
+        from app.agent.coverage import reserve_hits
+
+        goal_chunks = reserve_hits(chunks, groups, 18)
     reranked, *per_goal = await asyncio.gather(
         get_reranker().rerank(state["query"], chunks),
-        *(_rank_goal(goal, chunks) for goal in goals),
+        *(_rank_goal(goal, goal_chunks) for goal in goals),
     )
     from app.retrieval.evidence import refine
 
@@ -179,12 +185,6 @@ async def rerank(state: RAGState) -> RAGState:
         reranked = _balance_by_groups(reranked, groups, len(reranked))
     final_list = await refine(reranked, state)
     final_list = _cover_goals(final_list, per_goal)
-    if is_multi_agent:
-        from app.agent.coverage import cover_missing_terms
-
-        final_list = cover_missing_terms(
-            final_list, state["query"], settings.retrieval_top_k
-        )
     result = _top(final_list, limit=target_k)
     if strategy.get() in ("graph", "agent", "hybrid"):
         await expand_evidence(result["retrieved_chunks"], state)

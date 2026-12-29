@@ -2,14 +2,14 @@
 
 import re
 from collections import defaultdict
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.db.models import Document, DocumentChunk, KnowledgeFact, Library
 from app.core.scope import base_id
 from app.db.repositories.chunk_repo import _permission_where, _published
 from app.db.session import AsyncSessionLocal
 from app.ingestion.local import terms
-from app.retrieval.generic import tenant_name
+from app.retrieval.generic import TITLE_WORDS, tenant_name
 from app.retrieval.vector_retriever import RetrievedChunk
 
 
@@ -107,6 +107,66 @@ def general_policy(question, ranked, heads, library_name=""):
     return None
 
 
+def _context_chunk(chunk: DocumentChunk, name: str) -> RetrievedChunk:
+    return RetrievedChunk(
+        chunk_id=chunk.id,
+        document_id=chunk.document_id,
+        document_name=name,
+        content=chunk.content,
+        section_path=chunk.section_path,
+        page_no=chunk.page_no,
+        score=0,
+        sources=("context",),
+    )
+
+
+async def _procedure_evidence(db, question, tags):
+    """法规与内部流程同问时，独立定位办理动作，避免法规中的同义条款淹没流程文件。"""
+    if not re.search(r"法律|法规|依法|法定", question):
+        return None
+    parts = [
+        part
+        for part in re.split(r"[？?；;。]", question)
+        if re.search(
+            r"(?:公司|企业|内部|单位)(?:的)?(?:流程|规定|制度|程序|要求|政策)", part
+        )
+    ]
+    if not parts:
+        return None
+    words = sorted(
+        w
+        for w in terms(" ".join(parts)) - TITLE_WORDS
+        if len(w) >= 2 and not w.isdigit()
+    )[:24]
+    if len(words) < 3:
+        return None
+    stmt = (
+        select(DocumentChunk, Document.name)
+        .join(Document)
+        .where(
+            Document.status == "ready",
+            _permission_where(tags),
+            _published(),
+            Document.name.op("~*")("制度|规范|流程|指引|办法|手册|SOP|指南|细则"),
+            or_(*(Document.name.icontains(w, autoescape=True) for w in words)),
+        )
+        .order_by(DocumentChunk.id)
+        .limit(120)
+    )
+    keys = set(words)
+    rows = (await db.execute(stmt)).all()
+    if not rows:
+        return None
+
+    def relevance(row):
+        return len(terms(row[0].content) & keys)
+
+    chunk, name = best = max(rows, key=relevance)
+    if relevance(best) < 3:
+        return None
+    return _context_chunk(chunk, name)
+
+
 async def _branch_evidence(db, question, tags):
     """查找机构隶属关系的原文。地点在并列名单中时，向量检索可能只命中业务制度。"""
     branch = re.search(
@@ -134,16 +194,7 @@ async def _branch_evidence(db, question, tags):
             rf"{place}(?:、[一-鿿]{{2,8}}){{0,8}}(?:设有|设立|建立|成立)?{kind}",
             compact(chunk.content),
         ):
-            return RetrievedChunk(
-                chunk_id=chunk.id,
-                document_id=chunk.document_id,
-                document_name=name,
-                content=chunk.content,
-                section_path=chunk.section_path,
-                page_no=chunk.page_no,
-                score=0,
-                sources=("context",),
-            )
+            return _context_chunk(chunk, name)
     return None
 
 
@@ -181,9 +232,10 @@ async def refine(ranked, state):
         projections = await table_rows(db, tags, docs=docs)
         supplements = []
         if state.get("agent_plan_done"):
-            branch = await _branch_evidence(db, q, tags)
-            if branch:
-                supplements.append(branch)
+            for lookup in (_branch_evidence, _procedure_evidence):
+                hit = await lookup(db, q, tags)
+                if hit:
+                    supplements.append(hit)
         for cid, (c, name, lines) in projections.items():
             matches = [
                 line for line in lines if compact(line.split("|")[1]) in compact(q)
@@ -212,7 +264,6 @@ async def refine(ranked, state):
                     Document.status == "ready", _permission_where(tags), _published()
                 )
             )
-            from sqlalchemy import or_
 
             stmt = stmt.where(
                 or_(
