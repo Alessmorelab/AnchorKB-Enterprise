@@ -107,6 +107,46 @@ def general_policy(question, ranked, heads, library_name=""):
     return None
 
 
+async def _branch_evidence(db, question, tags):
+    """查找机构隶属关系的原文。地点在并列名单中时，向量检索可能只命中业务制度。"""
+    branch = re.search(
+        r"([一-鿿]{2,8})(研发中心|办事处|分公司|分部)", compact(question)
+    )
+    if not branch:
+        return None
+    # 仅用于召回线索。存在同名地点不代表制度适用，仍须逐句核验。
+    place, kind = branch.groups()
+    stmt = (
+        select(DocumentChunk, Document.name)
+        .join(Document)
+        .where(
+            Document.status == "ready",
+            _permission_where(tags),
+            _published(),
+            DocumentChunk.content.contains(place),
+            DocumentChunk.content.contains(kind),
+        )
+        .order_by(DocumentChunk.id)
+        .limit(20)
+    )
+    for chunk, name in await db.execute(stmt):
+        if re.search(
+            rf"{place}(?:、[一-鿿]{{2,8}}){{0,8}}(?:设有|设立|建立|成立)?{kind}",
+            compact(chunk.content),
+        ):
+            return RetrievedChunk(
+                chunk_id=chunk.id,
+                document_id=chunk.document_id,
+                document_name=name,
+                content=chunk.content,
+                section_path=chunk.section_path,
+                page_no=chunk.page_no,
+                score=0,
+                sources=("context",),
+            )
+    return None
+
+
 async def refine(ranked, state):
     """保留可追溯的真实切片，优先覆盖子问题中的命名实体与属性。"""
     if not ranked:
@@ -140,6 +180,10 @@ async def refine(ranked, state):
             return [c for c in ranked if c.document_id == preferred]
         projections = await table_rows(db, tags, docs=docs)
         supplements = []
+        if state.get("agent_plan_done"):
+            branch = await _branch_evidence(db, q, tags)
+            if branch:
+                supplements.append(branch)
         for cid, (c, name, lines) in projections.items():
             matches = [
                 line for line in lines if compact(line.split("|")[1]) in compact(q)

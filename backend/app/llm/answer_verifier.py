@@ -136,9 +136,16 @@ async def _recalculate(question, sources):
     """回答中已有计算得出的数字，重算却没有可用算式时再试一次。"""
     start = time.perf_counter()
     payload = dict(question=question, sources=sources)
+    instructions = _RECALCULATE_SYSTEM
+    if strategy.get() == "agent":
+        instructions += """
+先从原文定位每个指标的计量周期和基数，meaning 写明口径，再列式：
+- 期间累计额与单期均值不能互换。固定单期金额换算为跨期总额时，表达式必须保留期数；已给累计额不重复乘。
+- 起止两端折算时，中间期数量用总期数扣除两个端点。每个端点只算一次。
+- 多类义务分别核算，不推定已支付的期数。只有问题明确要求跨项合计，才允许合并不同项目。"""
     try:
         for _ in range(2):
-            result = await _ask(Recalculation, _RECALCULATE_SYSTEM, payload)
+            result = await _ask(Recalculation, instructions, payload)
             steps = [(step, evaluate(step.expression)) for step in result.steps]
             steps = [(step, values) for step, values in steps if values]
             if steps:

@@ -10,8 +10,8 @@
 """
 
 import asyncio
-import time
 import re
+import time
 from dataclasses import replace
 from app.core.config import settings
 from app.core.metrics import stage
@@ -179,6 +179,12 @@ async def rerank(state: RAGState) -> RAGState:
         reranked = _balance_by_groups(reranked, groups, len(reranked))
     final_list = await refine(reranked, state)
     final_list = _cover_goals(final_list, per_goal)
+    if is_multi_agent:
+        from app.agent.coverage import cover_missing_terms
+
+        final_list = cover_missing_terms(
+            final_list, state["query"], settings.retrieval_top_k
+        )
     result = _top(final_list, limit=target_k)
     if strategy.get() in ("graph", "agent", "hybrid"):
         await expand_evidence(result["retrieved_chunks"], state)

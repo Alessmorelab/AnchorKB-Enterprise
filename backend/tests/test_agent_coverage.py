@@ -3,6 +3,7 @@
 from uuid import UUID
 
 import pytest
+from tests.conftest import needs_db
 
 from app.agent.coverage import reserve_hits
 from app.retrieval.vector_retriever import RetrievedChunk
@@ -188,3 +189,60 @@ async def test_only_successful_calculation_without_gaps_can_skip_reflection(
     state["agent_steps"][0]["status"] = "error"
     await reflect_agent_context(state)
     assert len(model.calls) == 2
+
+
+def test_missing_topic_can_reenter_without_disturbing_the_primary_hit():
+    from dataclasses import replace
+    from app.agent.coverage import cover_missing_terms
+
+    ranked = [replace(hit(i), content="访客登记与园区预约") for i in range(1, 8)]
+    question = "访客如何预约？访客车辆在哪个入口领取通行证？"
+    assert cover_missing_terms(ranked, question, 5) == ranked
+    ranked[-1] = replace(ranked[-1], content="访客车辆在北入口领取通行证")
+    result = cover_missing_terms(ranked, question, 5)
+    assert result[:5] == [*ranked[:4], ranked[-1]]
+    assert result[5:] == ranked[4:6]
+
+
+def test_unavailable_data_is_not_a_positive_answer():
+    from app.workflows.nodes.generate import Draft, Statement, render_draft
+    from app.llm.prompts import REFUSAL_ANSWER
+
+    def render(*texts):
+        return render_draft(
+            Draft(statements=[Statement(text=t, sources=[1]) for t in texts]), 1
+        )
+
+    gap = "依据现有原文，无法提供所问数据"
+    rule = "商户无法提供凭证时，应联系主管"
+    assert render(gap, gap) == REFUSAL_ANSWER
+    assert render(rule) != REFUSAL_ANSWER
+    assert render(gap, rule) != REFUSAL_ANSWER
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_branch_evidence_requires_authorized_same_clause(db):
+    from app.retrieval.evidence import _branch_evidence
+    from tests.test_documents_db import add_document
+    from app.db.models import KnowledgeFact
+    from sqlalchemy import update
+
+    await add_document(db, contents=["经停临海。其他城市设有办事处。"])
+    await add_document(
+        db,
+        "布局.md",
+        contents=["公司在江城、临海、白山设有办事处。"],
+        permission_tags=["人事"],
+    )
+    async with db() as session:
+        question = "临海办事处的员工可以报销吗？"
+        assert await _branch_evidence(session, question, []) is None
+        found = await _branch_evidence(session, question, ["人事"])
+        assert found and found.document_name == "布局.md"
+        await session.execute(
+            update(KnowledgeFact)
+            .where(KnowledgeFact.chunk_id == found.chunk_id)
+            .values(state="pending")
+        )
+        assert await _branch_evidence(session, question, ["人事"]) is None
