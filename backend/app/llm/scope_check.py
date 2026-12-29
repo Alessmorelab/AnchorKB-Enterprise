@@ -19,6 +19,7 @@ _GAP = re.compile(
 _GENERIC = re.compile(
     r"我们|咱们|你们|我司|本部|总部|(?:分|子|总)?公司|集团|企业|单位|股份|有限|分支机构|研发中心|中心|办事处|分部|旗下|下属|[该本的“”\"'《》]"
 )
+_ORGANIZATION = re.compile(r"机构|部门|分支|子公司|分公司|办事处|分部")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 
 
@@ -84,11 +85,21 @@ async def mentioned(
 
 
 def _discloses(answer: str, item: Scope, core: str) -> bool:
-    if item.disclosed and _GAP.search(answer):
-        return True
-    return any(
-        core in compact(sentence) and _GAP.search(sentence)
-        for sentence in re.split(r"[。；\n]", answer)
+    # 披露缺口只能解释缺口本身，不能给其余句子中的肯定性规定放行。
+    # 独立的引用编号和“对于某部门，”这样的引导语不算结论。
+    text = re.sub(r"\[\d+\]", "", answer)
+    lead = re.compile(
+        rf"(?:对于|针对|关于|就)?{re.escape(compact(item.keyword))}(?:而言|来说)?"
+    )
+    clauses = [
+        clause
+        for part in re.split(r"[。！？!?；;，,\n]", text)
+        if (clause := compact(part)) and not lead.fullmatch(clause)
+    ]
+    return (
+        bool(clauses)
+        and (item.disclosed or core in compact(answer))
+        and all(_GAP.search(clause) for clause in clauses)
     )
 
 
@@ -107,7 +118,8 @@ async def scope_issues(
     issues = []
     for item in scopes:
         # “其他”多为客户类型、目的地等普通条件，由逐句核验判断
-        if "其他" in item.kind and "机构" not in item.kind:
+        organization_scope = _ORGANIZATION.search(item.kind)
+        if "其他" in item.kind and not organization_scope:
             continue
         keyword = compact(item.keyword)
         core = _GENERIC.sub("", keyword.replace(tenant, "") if tenant else keyword)
@@ -115,7 +127,7 @@ async def scope_issues(
         if len(core) < 2 or keyword not in asked or _discloses(answer, item, core):
             continue
         year = _YEAR.search(core)
-        if "机构" in item.kind:
+        if organization_scope:
             # 资料从未提到的分支机构，不能默认适用通用规定
             words = {keyword, core}
             missing = not any(w in evidence for w in words) and not await mentioned(

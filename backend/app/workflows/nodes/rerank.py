@@ -10,9 +10,11 @@
 """
 
 import asyncio
+import time
 import re
 from dataclasses import replace
 from app.core.config import settings
+from app.core.metrics import stage
 from app.llm.reranker import get_reranker
 from app.retrieval.vector_retriever import RetrievedChunk
 from app.workflows.rag_state import RAGState
@@ -86,6 +88,21 @@ def _cover_goals(
     return list(picked.values())
 
 
+async def _rank_goal(query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+    """可选的子问排序不得阻塞整题排序。超时、服务降级均退回原顺序。"""
+    started = time.perf_counter()
+    try:
+        async with asyncio.timeout(settings.agent_goal_rerank_timeout):
+            hits = await get_reranker().rerank(query, chunks)
+            if hits and hits[0].rerank_score is not None:
+                stage("rerank_goal", started)
+                return hits
+    except TimeoutError:
+        pass
+    stage("rerank_goal", started, error=True)
+    return []
+
+
 async def rerank(state: RAGState) -> RAGState:
     chunks = state.get("retrieved_chunks", [])
     from app.core.scope import strategy
@@ -146,14 +163,15 @@ async def rerank(state: RAGState) -> RAGState:
 
     # 复合问题容易被某一个高频主题占满。与整题并发，复用同一批已授权候选。
     # 各子问独立打分，不把不同查询的分数直接相加。服务失败时仍按整题排序。
-    queries = [state["query"]]
-    if is_multi_agent and len(sub_goals) > 1:
+    goals = []
+    if settings.agent_goal_rerank_timeout and is_multi_agent and len(sub_goals) > 1:
         for goal in sub_goals[:4]:
             goal = goal.strip()[:240]
-            if goal and goal not in queries:
-                queries.append(goal)
+            if goal and goal != state["query"] and goal not in goals:
+                goals.append(goal)
     reranked, *per_goal = await asyncio.gather(
-        *(get_reranker().rerank(q, chunks) for q in queries)
+        get_reranker().rerank(state["query"], chunks),
+        *(_rank_goal(goal, chunks) for goal in goals),
     )
     from app.retrieval.evidence import refine
 
@@ -176,8 +194,6 @@ async def expand_evidence(top, state):
     from app.db.models import Document, DocumentChunk
     from app.db.repositories.chunk_repo import _permission_where, _published
     from app.ingestion.local import terms
-    from app.core.metrics import stage
-    import time
 
     start = time.perf_counter()
     from app.core.scope import strategy
@@ -202,7 +218,7 @@ async def expand_evidence(top, state):
         rows = (await session.execute(stmt)).all()
     anchors = [c for c, _ in rows if c.id in original]
     candidates = []
-    entities = set(re.findall(r"[一-鿿]{2}团队",state["question"]))
+    entities = set(re.findall(r"[一-鿿]{2}团队", state["question"]))
     for c, name in rows:
         if c.id in original:
             continue

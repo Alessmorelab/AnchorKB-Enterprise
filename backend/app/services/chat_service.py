@@ -42,6 +42,15 @@ from app.workflows.rag_state import RAGState
 logger = get_logger(__name__)
 
 
+def _cache_question_matches(question: str, cached_question: str) -> bool:
+    """向量相似度不能区分年份、金额、单位、比例与型号，任一侧含数字就要求原问一致。"""
+    if not cached_question or has_relative_year(cached_question):
+        return False
+    if any(c.isnumeric() or c in "两%％" for c in question + cached_question):
+        return "".join(question.split()) == "".join(cached_question.split())
+    return True
+
+
 def _build_query_route_payload(state: RAGState) -> dict:
     """SSE / metadata 共用的 query_route 载荷格式。
 
@@ -527,6 +536,8 @@ class ChatService:
                 # query_embedding 在 cache lookup 阶段已经算过一次，直接复用
                 if (
                     settings.semantic_cache_enabled
+                    and verify_result is not None
+                    and verify_result.verified
                     and not state.get("refused")
                     and not any(c.wiki_topic for c in state.get("retrieved_chunks", []))
                     and query_embedding is not None
@@ -588,7 +599,7 @@ class ChatService:
             return None, None
         # 文档可能已经删除、重建、编辑或改了权限。仅复用仍可见且原文未变的引用。
         if cached:
-            if has_relative_year(cached.cached_question):
+            if not _cache_question_matches(question, cached.cached_question):
                 return None, embedding
             quotes = {
                 _safe_uuid(c.get("chunk_id")): c.get("quote") for c in cached.citations

@@ -56,6 +56,7 @@ class RAGState(TypedDict, total=False):
     agent_complexity: str
     agent_force_refuse: bool
     sub_goals: list[str]
+    missing_goals: list[str]
     pending_tool_calls: list[dict]
     evidence_pool: dict[str, RetrievedChunk]
     tool_chunk_groups: list[list[str]]

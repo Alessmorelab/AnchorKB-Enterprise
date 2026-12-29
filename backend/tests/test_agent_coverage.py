@@ -127,3 +127,64 @@ async def test_verification_reuses_text_without_sharing_evidence(monkeypatch):
     assert calls[0][1].count("原文甲") == 1
     assert [c["evidence"] for c in payload["claims"]] == [["1"], ["1"], ["2"]]
     assert set(payload["sources"]) == {"1", "2"}
+
+
+@pytest.mark.asyncio
+async def test_optional_goal_timeout_keeps_primary_results(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from importlib import import_module
+
+    from app.core.config import settings
+    from app.retrieval import evidence
+
+    mod = import_module("app.workflows.nodes.rerank")
+    original = [hit(1), hit(2)]
+    calls = []
+
+    async def rank(q, candidates):
+        calls.append(q)
+        if q != "整题":
+            await asyncio.Event().wait()
+        return candidates
+
+    async def keep(candidates, state):
+        return candidates
+
+    monkeypatch.setattr(settings, "rerank_enabled", True)
+    monkeypatch.setattr(settings, "local_mode", False)
+    monkeypatch.setattr(mod, "get_reranker", lambda: SimpleNamespace(rerank=rank))
+    monkeypatch.setattr(mod, "expand_evidence", keep)
+    monkeypatch.setattr(evidence, "refine", keep)
+    state = dict(
+        query="整题", sub_goals=["甲", "乙", "乙", "整题"], retrieved_chunks=original
+    )
+    for timeout, expected in [(0, ["整题"]), (0.02, ["整题", "甲", "乙"])]:
+        calls.clear()
+        monkeypatch.setattr(settings, "agent_goal_rerank_timeout", timeout)
+        out = await asyncio.wait_for(mod.rerank(state), 1)
+        assert out["retrieved_chunks"] == original
+        assert calls == expected
+
+
+@pytest.mark.asyncio
+async def test_only_successful_calculation_without_gaps_can_skip_reflection(
+    monkeypatch,
+):
+    from app.agent.engine import reflect_agent_context
+    from app.core.config import settings
+    from tests.test_agent import reflect_state, use
+
+    monkeypatch.setattr(settings, "agent_max_rounds", 3)
+    model = use(monkeypatch, ReflectionDecision={"action": "proceed"})
+    state = reflect_state(
+        evidence_pool={str(hit(1).chunk_id): hit(1)},
+        retrieval_round=1,
+        agent_steps=[dict(round=2, action="calculate", status="done")],
+    )
+    assert (await reflect_agent_context(state))["context_sufficient"]
+    assert not model.calls
+    await reflect_agent_context(dict(state, missing_goals=["确认档位"]))
+    state["agent_steps"][0]["status"] = "error"
+    await reflect_agent_context(state)
+    assert len(model.calls) == 2

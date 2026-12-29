@@ -37,7 +37,8 @@ def approved_rows(content, facts):
             yield raw.strip()
 
 
-async def table_rows(db, tags, *, docs=None, ids=None):
+async def table_rows(db, tags, *, docs=None, ids=None, include_published=False):
+    """检索只补充隔离表，复核历史行摘录时也检查后来整表获批的文档。"""
     stmt = (
         select(DocumentChunk, Document.name, KnowledgeFact)
         .select_from(DocumentChunk)
@@ -47,9 +48,10 @@ async def table_rows(db, tags, *, docs=None, ids=None):
             Document.status == "ready",
             Document.mime_type == "text/markdown",
             _permission_where(tags),
-            ~_published(),
         )
     )
+    if not include_published:
+        stmt = stmt.where(~_published())
     if docs is not None:
         stmt = stmt.where(Document.id.in_(docs))
     if ids is not None:
@@ -130,7 +132,11 @@ async def refine(ranked, state):
             select(Library.name).where(Library.id == base_id.get())
         )
         preferred = general_policy(q, ranked, heads, library_name or "")
-        if preferred:
+        # 一份通用手册只覆盖了一个子问时，不能据此丢弃其他已授权的专项制度。
+        # 多子问保留各路候选，交给分目标精排与适用范围核验。
+        if preferred and not (
+            state.get("agent_plan_done") and len(state.get("sub_goals", [])) > 1
+        ):
             return [c for c in ranked if c.document_id == preferred]
         projections = await table_rows(db, tags, docs=docs)
         supplements = []

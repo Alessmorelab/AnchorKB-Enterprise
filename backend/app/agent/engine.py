@@ -552,14 +552,28 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
         # 检索没有跑成，不能告诉用户“知识库没有相关内容”
         raise RetrievalUnavailableError()
 
-    # 1. 已达最大轮次：直接汇总进入精排，不再多耗一次 LLM
-    if current_round >= settings.agent_max_rounds:
+    # 最后一轮只有成功的计算，且上轮未报告证据缺口时，没有新文本需要反思。
+    # 保留需要根据中间结果补查的任务以及后续逐句核验。
+    current_steps = [s for s in steps if s.get("round") == current_round]
+    calculated = (
+        current_round > 1
+        and bool(current_steps and pool)
+        and not outage
+        and not state.get("missing_goals")
+        and all(
+            s.get("action") == "calculate" and s.get("status") == "done"
+            for s in current_steps
+        )
+    )
+    if current_round >= settings.agent_max_rounds or calculated:
         step = {
             "round": current_round,
             "action": "proceed",
             "tool": "reflector",
             "thought": f"已完成 {current_round} 轮多工具采集，证据池累计 {len(pool)} 条去重片段",
-            "reason": "达到最大推理轮次，进入跨轮统一精排与核验生成",
+            "reason": "算式已求值，进入精排与独立核验"
+            if calculated
+            else "达到最大推理轮次，进入跨轮统一精排与核验生成",
             "route": state.get("route", "original"),
             "query": question,
             "retrieved_count": len(pool),
@@ -731,6 +745,7 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
             "context_sufficient": False,
             "agent_force_refuse": False,
             "pending_tool_calls": next_calls,
+            "missing_goals": decision.missing_goals,
         }
 
     if decision.action == "tool_calls":

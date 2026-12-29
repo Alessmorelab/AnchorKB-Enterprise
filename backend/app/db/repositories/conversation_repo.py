@@ -51,34 +51,40 @@ class ConversationRepository:
 
     async def _current_history(self, rows, tags):
         # 只改变本次读取的视图，不改动数据库快照。任一跳失效时隐藏整条回答。
-        quotes = {
-            (c.chunk_id, c.quote)
-            for m in rows
-            for c in m.citations
-            if c.chunk_id and c.quote
-        }
-        ids = {cid for cid, _ in quotes}
+        def key(c):
+            meta = c.retrieval_meta
+            sources = meta.get("sources") if isinstance(meta, dict) else None
+            projected = isinstance(sources, list) and "approved_row" in sources
+            return c.chunk_id, c.quote, projected
+
+        quotes = {key(c) for m in rows for c in m.citations if c.chunk_id and c.quote}
+        ids = {cid for cid, _, projected in quotes if not projected}
         published = await DocumentChunkRepository(self.session).published_sources(
             ids, tags
         )
         current = {
-            (cid, content): (page, name)
+            (cid, content, False): (page, name)
             for cid, (content, page, name) in published.items()
         }
-        # 同一隔离表可在不同回答中引用不同的审核行，不能按 chunk_id 覆盖旧摘录。
-        missing = ids - published.keys()
-        if missing:
+        # 只复核明确标记的行摘录。普通全文引用即使与某条摘录相同，也不能按行放行。
+        projections = {(cid, text) for cid, text, projected in quotes if projected}
+        if projections:
             from app.retrieval.evidence import table_rows
 
-            tables = await table_rows(self.session, tags, ids=missing)
+            tables = await table_rows(
+                self.session,
+                tags,
+                ids={cid for cid, _ in projections},
+                include_published=True,
+            )
             approved = {cid: set(lines) for cid, (_, _, lines) in tables.items()}
-            for cid, quote in quotes:
+            for cid, quote in projections:
                 if cid in approved and approved[cid].issuperset(quote.splitlines()):
                     chunk, name, _ = tables[cid]
-                    current[cid, quote] = (chunk.page_no, name)
+                    current[cid, quote, True] = (chunk.page_no, name)
 
         for i, message in enumerate(rows):
-            if any((c.chunk_id, c.quote) not in current for c in message.citations):
+            if any(key(c) not in current for c in message.citations):
                 rows[i] = Message(
                     id=message.id,
                     conversation_id=message.conversation_id,
@@ -90,7 +96,7 @@ class ConversationRepository:
                 )
             else:
                 for c in message.citations:
-                    location = current[c.chunk_id, c.quote]
+                    location = current[key(c)]
                     if (c.page_no, c.document_name) != location:
                         self.session.expunge(c)
                         c.page_no, c.document_name = location

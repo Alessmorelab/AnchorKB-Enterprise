@@ -140,6 +140,8 @@ class Settings(BaseSettings):
     rerank_min_score: float = 0.3
     # 请求超时（秒），rerank 是同步调用主链路，超时要短一点避免拖慢回答
     rerank_timeout: float = 8.0
+    # 仅对复合问题补充精排。设置为 0 可关闭，超时保留整题排序。
+    agent_goal_rerank_timeout: float = Field(default=2.5, ge=0, le=10)
 
     # ===== 答案校验（第 8 章）=====
     # 关掉后跳过 verify_answer 调用，方便对比有/无引用支撑校验的效果

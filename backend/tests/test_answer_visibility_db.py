@@ -15,6 +15,7 @@ from app.db.models import (
 )
 from app.db.repositories.chunk_repo import DocumentChunkRepository
 from app.db.repositories.conversation_repo import ConversationRepository
+from app.services import knowledge
 from app.services.document_service import DocumentService
 from tests.conftest import needs_db
 from tests.test_documents_db import add_document, chunks_of
@@ -23,7 +24,7 @@ pytestmark = [needs_db, pytest.mark.asyncio]
 HIDDEN = "原文已变更或不可访问，请重新提问。"
 
 
-async def add_answer(repo, conversation, content, *sources):
+async def add_answer(repo, conversation, content, *sources, projected=False):
     answer = repo.make_assistant_message(
         conversation.id, content, extra_metadata={"trace_id": "private"}
     )
@@ -35,6 +36,7 @@ async def add_answer(repo, conversation, content, *sources):
             document_name="原文件名",
             page_no=1,
             quote=quote,
+            retrieval_meta={"sources": ["approved_row"]} if projected else None,
         )
         for i, (chunk, quote) in enumerate(sources, 1)
     ]
@@ -162,8 +164,10 @@ async def test_separate_projections_of_same_table_are_checked_independently(db):
             )
         repo = ConversationRepository(session)
         chat = await repo.create()
-        for quote in (first, second, pending, table):
-            await add_answer(repo, chat, quote, (chunk, quote))
+        for quote in (first, second, pending):
+            await add_answer(repo, chat, quote, (chunk, quote), projected=True)
+        await add_answer(repo, chat, "普通全文引用", (chunk, table))
+        await add_answer(repo, chat, "普通引用只有一行", (chunk, first))
         await session.commit()
 
     async with db() as session:
@@ -176,5 +180,40 @@ async def test_separate_projections_of_same_table_are_checked_independently(db):
         assert not await chunks.quotes_current({chunk.id: first}, tags)
         rows = await ConversationRepository(session).list_messages(chat.id, tags)
         assert sorted(m.content for m in rows) == sorted(
-            [first, second, HIDDEN, HIDDEN]
+            [first, second, HIDDEN, HIDDEN, HIDDEN]
+        )
+
+        # 审核最后一行后，原有摘录应继续可读，普通引用不能按子集匹配。
+        fact = await session.scalar(
+            select(KnowledgeFact).where(
+                KnowledgeFact.chunk_id == chunk.id, KnowledgeFact.state == "pending"
+            )
+        )
+        await knowledge.review(
+            session, fact.id, fact.revision, "accept", "审核员", tags
+        )
+
+    async with db() as session:
+        repo = ConversationRepository(session)
+        for rows in (
+            await repo.list_messages(chat.id, tags),
+            await repo.recent_messages(chat.id, 5, tags),
+        ):
+            assert sorted(m.content for m in rows) == sorted(
+                [first, second, pending, "普通全文引用", HIDDEN]
+            )
+        assert all(m.content == HIDDEN for m in await repo.list_messages(chat.id, []))
+        assert not await DocumentChunkRepository(session).quotes_current(
+            {chunk.id: first}, tags
+        )
+
+        # 原文改动后，仅保留仍有逐字依据的行。事实存在但原行已改写也必须隐藏。
+        current = await session.get(DocumentChunk, chunk.id)
+        current.content = table.replace(first, "| 温度 | **25°C** |")
+        await session.commit()
+
+    async with db() as session:
+        rows = await ConversationRepository(session).list_messages(chat.id, tags)
+        assert sorted(m.content for m in rows) == sorted(
+            [second, pending, HIDDEN, HIDDEN, HIDDEN]
         )

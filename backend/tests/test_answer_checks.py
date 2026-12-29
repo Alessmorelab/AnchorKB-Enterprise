@@ -213,6 +213,50 @@ async def test_rule_for_one_group_is_not_reused_for_another(monkeypatch):
     assert await issues("云帆科技几年发工服", scope("云帆科技", applies=False)) == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "keyword,kind",
+    [
+        ("远航技术部", "部门"),
+        ("北辰子公司", "子公司"),
+        ("清河办事处", "分支机构"),
+        ("南岭分公司", "分支"),
+    ],
+)
+async def test_unknown_organization_cannot_borrow_another_policy(
+    monkeypatch, keyword, kind
+):
+    async def organization():
+        return "星云集团"
+
+    async def absent(words, permissions):
+        assert keyword in words and permissions == ["员工"]
+        return False
+
+    monkeypatch.setattr(scope_check, "organization", organization)
+    monkeypatch.setattr(scope_check, "mentioned", absent)
+    evidence = [chunk("总部员工借用设备需要主管批准。", "设备借用.md")]
+
+    async def issues(answer, disclosed=True):
+        return await scope_issues(
+            f"{keyword}借用设备需要谁批准？",
+            answer,
+            [scope(keyword, kind, applies=True, disclosed=disclosed)],
+            evidence,
+            ["员工"],
+        )
+
+    gap = f"资料没有提到{keyword}的借用规定[1]"
+    rule = "仍应按总部规定由主管批准[1]"
+    assert await issues(f"{gap}。{rule}。")
+    assert await issues(f"{rule}。{gap}。", disclosed=False)
+    assert await issues(f"{gap}；{rule}。")
+    assert await issues(f"{gap}，{rule}。")
+    assert await issues(f"{rule}。")
+    assert not await issues(f"{gap}。因此无法确定审批人。[1]")
+    assert not await issues(f"对于{keyword}，目前未找到相关规定[1]。", disclosed=False)
+
+
 @needs_db
 @pytest.mark.asyncio
 async def test_library_lookup_respects_permissions_and_aliases(db, monkeypatch):
