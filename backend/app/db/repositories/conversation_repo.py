@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.core.scope import base_id
-from app.db.models import Conversation, Message, MessageRole, Document, DocumentChunk
-from app.db.repositories.chunk_repo import _permission_where, _published
+from app.db.models import Conversation, Message, MessageRole
+from app.db.repositories.chunk_repo import DocumentChunkRepository
 
 DEFAULT_CONVERSATION_TITLE = "新对话"
 
@@ -51,36 +51,34 @@ class ConversationRepository:
 
     async def _current_history(self, rows, tags):
         # 只改变本次读取的视图，不改动数据库快照。任一跳失效时隐藏整条回答。
-        ids = {c.chunk_id for m in rows for c in m.citations if c.chunk_id}
-        stmt = (
-            select(DocumentChunk.id, DocumentChunk.page_no, Document.name)
-            .join(Document, Document.id == DocumentChunk.document_id)
-            .where(DocumentChunk.id.in_(ids), Document.status == "ready", _published())
-        )
-        perm = _permission_where(tags)
-        if perm is not None:
-            stmt = stmt.where(perm)
-        current = (
-            {cid: (page, name) for cid, page, name in await self.session.execute(stmt)}
-            if ids
-            else {}
-        )
-        from app.retrieval.evidence import valid_projections
-
         quotes = {
-            c.chunk_id: c.quote
+            (c.chunk_id, c.quote)
             for m in rows
             for c in m.citations
-            if c.chunk_id and c.chunk_id not in current
+            if c.chunk_id and c.quote
         }
-        projected = await valid_projections(self.session, tags, quotes)
-        current.update(projected)
+        ids = {cid for cid, _ in quotes}
+        published = await DocumentChunkRepository(self.session).published_sources(
+            ids, tags
+        )
+        current = {
+            (cid, content): (page, name)
+            for cid, (content, page, name) in published.items()
+        }
+        # 同一隔离表可在不同回答中引用不同的审核行，不能按 chunk_id 覆盖旧摘录。
+        missing = ids - published.keys()
+        if missing:
+            from app.retrieval.evidence import table_rows
+
+            tables = await table_rows(self.session, tags, ids=missing)
+            approved = {cid: set(lines) for cid, (_, _, lines) in tables.items()}
+            for cid, quote in quotes:
+                if cid in approved and approved[cid].issuperset(quote.splitlines()):
+                    chunk, name, _ = tables[cid]
+                    current[cid, quote] = (chunk.page_no, name)
+
         for i, message in enumerate(rows):
-            if any(
-                c.chunk_id not in current
-                or (c.chunk_id in projected and c.quote != quotes[c.chunk_id])
-                for c in message.citations
-            ):
+            if any((c.chunk_id, c.quote) not in current for c in message.citations):
                 rows[i] = Message(
                     id=message.id,
                     conversation_id=message.conversation_id,
@@ -92,9 +90,10 @@ class ConversationRepository:
                 )
             else:
                 for c in message.citations:
-                    if (c.page_no, c.document_name) != current[c.chunk_id]:
+                    location = current[c.chunk_id, c.quote]
+                    if (c.page_no, c.document_name) != location:
                         self.session.expunge(c)
-                        c.page_no, c.document_name = current[c.chunk_id]
+                        c.page_no, c.document_name = location
         return rows
 
     async def list_messages(

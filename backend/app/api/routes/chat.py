@@ -10,9 +10,9 @@ import time
 
 import anyio
 from app.core.metrics import begin, finish
-from app.core.scope import strategy
+from app.core.scope import credential_key_id, strategy
 from app.services.usage import save_trace
-from app.services.library import still_allowed
+from app.services.library import citation_quotes, still_allowed
 
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import EventSourceResponse
@@ -225,6 +225,7 @@ async def stream_chat(
     start = time.perf_counter()
     record = begin(payload.question, mode)
     tags = compute_user_permission_tags(user)
+    version, key_id = user.token_version, credential_key_id.get()
     ids = {}
     checked = 0.0
     try:
@@ -238,15 +239,11 @@ async def stream_chat(
                 if name == "query_route":
                     record["route"] = data["route"]
                 if name == "citations":
-                    ids = {
-                        UUID(str(c["chunk_id"])): c.get("quote", "")
-                        for c in data["citations"]
-                        if c.get("chunk_id")
-                    }
-                    record["selected"] = [str(i) for i in ids]
+                    ids = citation_quotes(data["citations"])
+                    record["selected"] = [str(i) for i in ids or {}]
                 now = time.monotonic()
                 if name != "token" or now - checked >= _RECHECK_SECONDS:
-                    if not await still_allowed(user.id, tags, ids):
+                    if not await still_allowed(user.id, tags, ids, version, key_id):
                         record["status"] = "revoked"
                         yield ServerSentEvent(
                             event="verify_result",

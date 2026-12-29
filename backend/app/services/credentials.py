@@ -14,7 +14,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, UnauthorizedError, ValidationError
-from app.core.scope import actor, credential
+from app.core.scope import actor, credential, credential_key_id
 from app.core.security import decode_access_token
 from app.db.models import ApiKey, User, UserStatus
 from app.services import audit
@@ -37,12 +37,16 @@ def parse_bearer(authorization: str | None) -> str:
     return token
 
 
+def _unexpired(now: datetime):
+    return or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now)
+
+
 async def _by_key(session: AsyncSession, token: str) -> User:
     now = datetime.now(UTC)
     key = await session.scalar(
         select(ApiKey).where(
             ApiKey.key_hash == _digest(token),
-            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+            _unexpired(now),
         )
     )
     if key is None:
@@ -61,6 +65,7 @@ async def _by_key(session: AsyncSession, token: str) -> User:
         .execution_options(synchronize_session=False)
     )
     await session.commit()
+    credential_key_id.set(key.id)
     return await session.get(User, key.user_id)
 
 
@@ -78,6 +83,7 @@ async def _by_session(session: AsyncSession, token: str) -> User:
 
 async def resolve_user(session: AsyncSession, authorization: str | None) -> User:
     """返回启用中的用户，并记下凭证类型和操作人。"""
+    credential_key_id.set(None)
     token = parse_bearer(authorization)
     is_key = token.startswith(KEY_PREFIX)
     user = await (_by_key if is_key else _by_session)(session, token)
@@ -88,6 +94,24 @@ async def resolve_user(session: AsyncSession, authorization: str | None) -> User
     credential.set("key" if is_key else "session")
     actor.set(user)
     return user
+
+
+async def live_user(
+    session: AsyncSession, uid: UUID, token_version: int, key_id: UUID | None
+) -> User | None:
+    """在新事务中复核本次请求所用凭证，不重复更新密钥使用时间。"""
+    stmt = select(User).where(
+        User.id == uid,
+        User.status == UserStatus.ACTIVE,
+        User.must_change_password.is_(False),
+    )
+    if key_id is None:
+        stmt = stmt.where(User.token_version == token_version)
+    else:
+        stmt = stmt.join(ApiKey, ApiKey.user_id == User.id).where(
+            ApiKey.id == key_id, _unexpired(datetime.now(UTC))
+        )
+    return await session.scalar(stmt)
 
 
 async def list_keys(session: AsyncSession, user_id: UUID) -> list[ApiKey]:
