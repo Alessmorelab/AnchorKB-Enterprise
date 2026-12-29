@@ -14,9 +14,11 @@ from langsmith import traceable
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.intent import BLOCKED, try_handle_conversational_intent
+from app.agent.routing import requires_planning
 from app.core.config import settings
 from app.core.metrics import stage
-from app.core.scope import step_sink, strategy
+from app.core.scope import step_sink, strategy, trace
 from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.observability import build_trace_url, get_current_trace_id
@@ -46,7 +48,8 @@ def _cache_question_matches(question: str, cached_question: str) -> bool:
     """向量相似度不能区分年份、金额、单位、比例与型号，任一侧含数字就要求原问一致。"""
     if not cached_question or has_relative_year(cached_question):
         return False
-    if any(c.isnumeric() or c in "两%％" for c in question + cached_question):
+    if (requires_planning(question) or requires_planning(cached_question)
+        or any(c.isnumeric() or c in "两%％" for c in question + cached_question)):
         return "".join(question.split()) == "".join(cached_question.split())
     return True
 
@@ -274,6 +277,7 @@ class ChatService:
         question: str,
         *,
         current_user: User,
+        rule: str | None = None,
     ) -> AsyncIterator[dict]:
         """逐事件 yield SSE 载荷。
 
@@ -305,21 +309,24 @@ class ChatService:
                     "trace_id": trace_id,
                 }
 
-                # 1. 加载上下文（仅历史消息，本轮 user 此刻尚未入库）。
-                # load_context 是唯一需要 DB session 的节点，由 service 先填好再交给图。
-                state.update(await load_context(state, session))
-
-                # 1.5 问候 / 助手能力咨询 / 知识库目录盘点意图快速响应（不触发防幻觉拒答，严格遵守 RBAC）
-                from app.agent.intent import try_handle_conversational_intent
-
+                # 已判定的本地回复不用加载历史；业务追问沿用权限过滤后的可见上下文。
+                if rule in (None, "business"):
+                    state.update(await load_context(state, session))
+                    await session.commit()  # 等待可选分类模型前归还连接
                 intent_reply = await try_handle_conversational_intent(
-                    question, permissions, session
+                    question, permissions, session, rule=rule,
+                    has_context=bool(state.get("chat_history")),
                 )
                 if intent_reply is not None:
+                    state["intent"] = intent_reply.intent
+                    if intent_reply.intent in ("catalog", "capability"):
+                        state["visible_documents"] = intent_reply.documents
+                    if intent_reply.intent in BLOCKED:
+                        state["question"] = "（已拦截的操作请求）"
                     state["answer"] = intent_reply.answer
                     state["refused"] = False
                     state["route"] = "original"
-                    state["query"] = question
+                    state["query"] = state["question"]
                     await self._persist_user_message(state, session)
                     yield {
                         "event": "message_start",
@@ -349,11 +356,13 @@ class ChatService:
                         "data": {
                             "message_id": str(state["assistant_message_id"]),
                             "refused": False,
+                            "intent": intent_reply.intent,
+                            "blocked": intent_reply.intent in BLOCKED,
                         },
                     }
                     return
 
-                await session.commit()  # 后续要等待模型，先归还连接
+                state["force_plan"] = requires_planning(question)
 
                 # 2. 语义缓存：相似度阈值 + 权限范围一致才视为命中。
                 # 命中时跳过整个图与 LLM，直接发缓存答案
@@ -429,7 +438,18 @@ class ChatService:
 
                     # 5. 生成：拒答直接走拒答文案；否则流式生成并实时推送核验/自修复步骤
                     verify_result: VerifyResult | None = None
-                    if state.get("refused"):
+                    if state.get("clarification"):
+                        state["answer"] = state["clarification"]
+                        state["intent"] = "planner_clarify"
+                        if trace.get() is not None:
+                            trace.get().update(intent="planner_clarify", intent_source="planner")
+                        yield {"event": "token", "data": {"delta": state["answer"]}}
+                    elif state.get("refused"):
+                        state["intent"] = "insufficient_evidence"
+                        state["answer"] = (
+                            "在你当前可以查阅的资料中，我没有找到足够依据。"
+                            "请补充要查询的文件名、适用对象或时间范围。"
+                        )
                         yield {
                             "event": "token",
                             "data": {"delta": state["answer"]},
@@ -475,6 +495,9 @@ class ChatService:
                                 REFUSAL_ANSWER if not verify_result.verified else None
                             )
                             if not verify_result.verified:
+                                state["intent"] = "unverified"
+                                # 内部核验意见可能包含尚未证实的数字。对用户只解释未发布原因。
+                                verify_result = VerifyResult(False, "部分结论未能通过原文核验，请缩小问题范围后再试。")
                                 state["answer"] = REFUSAL_ANSWER
                                 state["refused"] = True
                             yield {
@@ -540,6 +563,7 @@ class ChatService:
                     "data": {
                         "message_id": str(state["assistant_message_id"]),
                         "refused": bool(state.get("refused")),
+                        "intent": state.get("intent", "business"),
                     },
                 }
 
@@ -657,6 +681,8 @@ class ChatService:
         user_msg = ConversationRepository.make_user_message(
             state["conversation_id"], content=state["question"]
         )
+        if state.get("intent"):
+            user_msg.extra_metadata = {"intent": state["intent"]}
         await repo.add_messages([user_msg])
         await session.commit()
         state["user_message_id"] = user_msg.id
@@ -681,6 +707,10 @@ class ChatService:
             # 正常 RAG 路径产生的消息一定不是缓存命中
             "cache_hit": False,
         }
+        if state.get("intent"):
+            extra_metadata["intent"] = state["intent"]
+        if "visible_documents" in state:
+            extra_metadata["visible_documents"] = state["visible_documents"]
         if verify_result is not None:
             # verify_result 复用 SSE 载荷格式，但 metadata 不需要 replacement_answer
             extra_metadata["verify_result"] = _build_verify_payload(
@@ -785,9 +815,19 @@ class ChatService:
         """
         permissions = compute_user_permission_tags(current_user)
         trace_id = get_current_trace_id()
+        short = await try_handle_conversational_intent(question, permissions, self.session)
+        if short:
+            if short.intent in BLOCKED:
+                await self.session.commit()  # 仅写操作拦截审计
+            return MCPChatAnswer(
+                answer=short.answer,
+                refused=short.intent in BLOCKED or short.intent == "off_topic",
+                citations=[], trace_id=trace_id,
+            )
         state: RAGState = {
             "conversation_id": UUID(int=0),  # 占位，MCP 不写库
             "question": question,
+            "force_plan": requires_planning(question),
             "chat_history": [],
             "permissions": permissions,
             "trace_id": trace_id,
@@ -796,7 +836,9 @@ class ChatService:
         final_state = await get_rag_graph().ainvoke(state)
         state.update(final_state)  # type: ignore[arg-type]
 
-        if state.get("refused"):
+        if state.get("clarification"):
+            answer = state["clarification"]
+        elif state.get("refused"):
             answer = state["answer"]
         else:
             parts: list[str] = []
@@ -845,6 +887,7 @@ class ChatService:
         state: RAGState = {
             "conversation_id": UUID(int=0),  # 占位，评测不写库所以用不到
             "question": question,
+            "force_plan": requires_planning(question),
             "chat_history": [],
             "permissions": [WILDCARD_PERMISSION_TAG],
             "trace_id": trace_id,
@@ -856,7 +899,9 @@ class ChatService:
 
             verify_result: VerifyResult | None = None
             first_token_latency_ms: int | None = None
-            if state.get("refused"):
+            if state.get("clarification"):
+                answer = state["clarification"]
+            elif state.get("refused"):
                 answer = state["answer"]
             else:
                 # stream_generate 是 AsyncIterator[str]，评测里直接拼成整段；

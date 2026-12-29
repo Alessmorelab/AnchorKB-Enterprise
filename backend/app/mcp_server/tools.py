@@ -19,6 +19,7 @@ from typing import Literal
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
+from app.agent.routing import classify_conversational_intent
 from app.api.schemas.documents import DocumentStatusValue
 from app.core.config import settings
 from app.core.exceptions import AppException, PermissionDeniedError
@@ -121,7 +122,8 @@ def register_tools(mcp: FastMCP) -> None:
             raise ToolError(f"question 不能超过 {_MAX_QUESTION_CHARS} 个字符")
         await _enforce_rate_limit(user)
         try:
-            await spend_daily_question(user.id)
+            if classify_conversational_intent(question) is None:
+                await spend_daily_question(user.id)
         except AppException as exc:
             raise ToolError(exc.message) from exc
 

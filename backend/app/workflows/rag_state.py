@@ -19,6 +19,12 @@ class RAGState(TypedDict, total=False):
     # 输入
     conversation_id: UUID
     question: str
+    # 有歧义的短问题也需经过首轮规划。
+    intent: str
+    visible_documents: list[list[str]]
+    force_plan: bool
+    # 规划器选择的固定追问。此时未执行检索，也未作出拒答判断。
+    clarification: str
 
     # 用户有效权限标签，由 service 在进图前注入
     # 含 "*" 时检索 SQL 不附加权限过滤（admin 视角）；

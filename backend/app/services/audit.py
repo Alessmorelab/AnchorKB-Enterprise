@@ -18,6 +18,7 @@ from app.db.models import AuditLog
 
 # 页面、导出文件共用的名称。新增操作时在这里登记，否则 record 会报错
 ACTIONS: dict[str, str] = {
+    "chat.blocked": "问答操作拦截",
     "auth.login": "登录",
     "auth.login_failed": "登录失败",
     "auth.password_change": "修改密码",

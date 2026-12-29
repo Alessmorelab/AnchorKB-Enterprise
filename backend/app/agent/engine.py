@@ -17,7 +17,7 @@ import time
 from typing import Annotated, Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, BeforeValidator, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError, model_validator
 
 from app.agent.coverage import reserve_hits
 from app.agent.tools import (
@@ -100,6 +100,16 @@ def _usable_calls(value: Any) -> Any:
     return calls[:3]
 
 
+Clarification = Literal["subject", "comparison", "period", "metric", "inputs"]
+_CLARIFICATIONS: dict[Clarification, str] = {
+    "subject": "你想查哪个具体对象或哪份资料？请补充名称或关键词。",
+    "comparison": "你想比较哪些对象？请列出要对比的项目或方案。",
+    "period": "你想查询哪个时间段？请补充年份或起止日期。",
+    "metric": "你想了解哪个指标？请补充指标名称或判断标准。",
+    "inputs": "你想计算什么结果？请补充已知数值和对应单位。",
+}
+
+
 class InitialPlan(BaseModel):
     complexity: Literal["simple", "multi_hop", "analytical"] = Field(
         description="问题复杂度：simple 单点直查 / multi_hop 跨文档多跳 / analytical 对比或数值分析"
@@ -109,16 +119,34 @@ class InitialPlan(BaseModel):
         max_length=200,
         description="一句话分析问题意图与检索策略（中文）",
     )
+    clarification: Clarification | None = Field(
+        default=None,
+        description="只有缺少用户必须提供的条件且无可检索目标时才选一个追问类别",
+    )
     sub_goals: Annotated[list[str], _first(4)] = Field(
-        min_length=1,
         max_length=4,
-        description="拆解后的 1~4 个具体可验证子目标",
+        description="1~4 个可验证子目标，仅澄清时为空数组",
     )
-    tool_calls: Annotated[list[ToolCallSpec], BeforeValidator(_usable_calls)] = Field(
-        min_length=1,
+    tool_calls: list[ToolCallSpec] = Field(
         max_length=3,
-        description="首轮并发执行的 1~3 个工具调用；首轮通常不调用 calculate（先查数据）",
+        description="首轮并发调用的 1~3 个工具，仅澄清时为空数组",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_plan(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        goals, calls = value.get("sub_goals"), value.get("tool_calls")
+        if value.get("clarification") is not None:
+            # 先核对原始调用，避免把无效工具被过滤后的空列表误当作澄清。
+            if goals != [] or calls != []:
+                raise ValueError("澄清计划不能同时包含检索目标或工具")
+            return value
+        calls = _usable_calls(calls)
+        if not goals or not calls:
+            raise ValueError("检索计划需要子目标和有效工具")
+        return {**value, "tool_calls": calls}
 
 
 class ReflectionDecision(BaseModel):
@@ -151,7 +179,9 @@ class ReflectionDecision(BaseModel):
 
 
 _PLAN_SYSTEM = """你是企业级知识库 AI Agent 的任务规划器（Planner）。
-请分析用户问题，将其拆解为清晰的可验证子目标，并规划第 1 轮要并发调用的工具（1~3 个）：
+已有任何可检索的主题、规则、公式或子问题时，先检索，clarification 留空。不要向用户索要可以从资料查到的事实，也不根据权限、资料是否存在或服务状态决定追问。
+仅当缺少必须由用户提供的关键条件，连一个可先查的目标都没有时，选择一个 clarification：subject 指代对象、comparison 对比双方、period 时间段、metric 指标、inputs 个人计算参数。此时 sub_goals 和 tool_calls 均输出 []，不编写追问文本。
+其他情况请将问题拆解为清晰的可验证子目标，并规划第 1 轮要并发调用的工具（1~3 个）：
 
 可用工具：
 1. hybrid_search(query, doc_filter?)：混合检索（向量+全文+标题+图谱），适合查企业制度、财报表格、法律法规、SOP、架构与事故复盘。如问题涉及特定文档可传 doc_filter（文档标题关键词，不确定则留空）。
@@ -296,11 +326,14 @@ async def plan_agent_step(state: RAGState) -> RAGState:
         return {"agent_steps": steps}
 
     # 简单短单问快路径：跳过首轮 Planner LLM，直接发起混合检索压低延迟（若首轮证据不足仍会进 Reflector 补救）
-    if direct_lookup(question) or (
-        len(question) <= 22
-        and question.count("？") + question.count("?") <= 1
-        and not _ANALYTICAL_RE.search(question)
-        and not _FAST_PATH_BLOCK_RE.search(question)
+    if not state.get("force_plan") and (
+        direct_lookup(question)
+        or (
+            len(question) <= 22
+            and question.count("？") + question.count("?") <= 1
+            and not _ANALYTICAL_RE.search(question)
+            and not _FAST_PATH_BLOCK_RE.search(question)
+        )
     ):
         calls = [
             {
@@ -343,7 +376,7 @@ async def plan_agent_step(state: RAGState) -> RAGState:
         model = get_chat_model().with_structured_output(
             InitialPlan, method="function_calling"
         )
-        plan: InitialPlan = await model.ainvoke(
+        result = await model.ainvoke(
             [
                 SystemMessage(
                     content=_PLAN_SYSTEM
@@ -352,6 +385,7 @@ async def plan_agent_step(state: RAGState) -> RAGState:
                 HumanMessage(content=f"用户问题：{question}"),
             ]
         )
+        plan = InitialPlan.model_validate(result)
         stage("agent_plan", t0)
     except Exception:
         logger.warning("agent planner 异常，回退单路混合检索", exc_info=True)
@@ -368,6 +402,15 @@ async def plan_agent_step(state: RAGState) -> RAGState:
                 )
             ],
         )
+
+    if plan.clarification is not None:
+        return {
+            "clarification": _CLARIFICATIONS[plan.clarification],
+            "agent_plan_done": True,
+            "agent_steps": steps,
+            "pending_tool_calls": [],
+            "sub_goals": [],
+        }
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
     calls = [c.model_dump() for c in plan.tool_calls[:3]]

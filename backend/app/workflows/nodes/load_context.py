@@ -18,4 +18,19 @@ async def load_context(state: RAGState, session: AsyncSession) -> RAGState:
         limit=settings.chat_history_window * 2,
         tags=state.get("permissions") or [],
     )
-    return {"chat_history": history}
+    # 问候、拦截和目录不应成为后续业务推理的依据。保留模型针对业务的追问。
+    return {
+        "chat_history": [
+            m
+            for m in history
+            if (m.extra_metadata or {}).get("intent")
+            not in {
+                "greeting",
+                "capability",
+                "catalog",
+                "off_topic",
+                "unsafe",
+                "forbidden",
+            }
+        ]
+    }

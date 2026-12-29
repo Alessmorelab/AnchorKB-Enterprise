@@ -22,3 +22,11 @@ TEST_DATABASE_URL=postgresql+asyncpg://rag:rag@127.0.0.1:55999/rag_test TEST_RED
 ## 依赖
 
 torch 由 docling 引入。Linux 上从 download.pytorch.org 安装 CPU 版，避免下载数 GB 的 CUDA 库；macOS 仍使用 PyPI 版本。需要 GPU 时删除 pyproject.toml 中的 `[tool.uv.sources]` 后重新执行 `uv lock`。
+
+### 问答意图分流
+
+网页与 MCP 先做身份、知识库和每分钟限流检查。明确的问候、能力介绍、目录、独立追问提示、无关闲聊和受限操作使用本地回复，不扣每日问答次数。带业务上下文的追问继续走问答。进入模型或检索时仍按请求计一次。目录只显示已就绪且可见的文档，回读历史时复核标题和权限。
+
+自动模式的复杂请求由 Agent 首轮规划判断是否缺少必要信息，追问选项由服务端限定。可给含糊短句设置 `INTENT_MODEL` 和 `INTENT_TIMEOUT_SECONDS`（默认留空关闭，超时默认 1.5 秒），复用现有模型服务。分类器只接收当前问题，不接收历史、原文或工具。模型不能授权，超时、非法输出或置信度不足时走原问答流程。
+
+在仓库根目录执行 `backend/.venv/bin/python scripts/evaluate_intent.py --current-only` 可评估 200 条开发样本。加 `--cases backend/tests/fixtures/intent_holdout.jsonl` 可单独测 50 条留出样本。该脚本不调用模型。首次留出实测中，纯规则为 27/50，使用 qwen4-35b-a3b 和 5 秒上限的混合路由为 47/50（34 次模型调用，18 个业务问题均保留）。事后补了忽略权限的同义表达，未重新计算留出成绩。此项只测入口分流，不代表检索准确率或权限安全性。

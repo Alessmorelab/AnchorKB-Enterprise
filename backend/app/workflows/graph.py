@@ -36,7 +36,9 @@ logger = get_logger(__name__)
 
 
 def _after_plan(state: RAGState) -> str:
-    """planner 决策为 refuse 时直接走 refuse 节点统一塞拒答文案，跳过后续检索 / 精排。"""
+    """追问直接交给调用方，拒答仍走统一的拒答节点。"""
+    if state.get("clarification"):
+        return "clarify"
     if state.get("agent_steps"):
         last_action = state["agent_steps"][-1].get("action")
         if last_action == "refuse":
@@ -93,7 +95,7 @@ def _build_graph():
     builder.add_conditional_edges(
         "plan_retrieval",
         _after_plan,
-        {"retrieve": "retrieve", "refuse": "refuse"},
+        {"retrieve": "retrieve", "refuse": "refuse", "clarify": END},
     )
     builder.add_edge("retrieve", "observe_context")
     builder.add_conditional_edges(

@@ -1,78 +1,117 @@
-"""对话意图轻量分流：处理问候、助手能力咨询与 RBAC 实时知识库目录查询。
-
-设计边界：
-- 仅拦截明确的寒暄、询问「你能做什么/你是谁/怎么用」或询问「知识库有哪些文档/内容」；
-- 所有业务事实类与域外知识类问题一律返回 None，继续走完整的 RAG 检索与严格句级核验，绝不放松防幻觉标准；
-- 所有目录统计严格经过 `_permission_where(permissions)` 过滤，确保不会向无权限角色泄露文档标题。
-"""
+"""权限内的导航、问候和追问。只允许本地模板输出，业务事实仍由检索与核验处理。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.scope import base_id
+from app.agent.routing import (
+    classify_conversational_intent,
+    may_need_classifier,
+    requires_planning,
+)
+from app.core.config import settings
+from app.core.scope import base_id, trace
 from app.db.models import Document, Library
 from app.db.repositories.chunk_repo import _permission_where
 
-_GREETING_PREFIX = re.compile(
-    r"^(?:你好|您好|嗨|哈喽|哈啰|早上好|下午好|晚上好|在吗|在不在|(?:hi|hello|hey|yo)\b)"
-    r"[呀啊]?[，,。.!！?？：:、~～\s]*",
-    re.IGNORECASE,
-)
-
-_CAPABILITY_RE = re.compile(
-    r"(?:请问|想问下|问一下)?[，,\s]*"
-    r"(?:(?:你|系统|这个助手|这个知识库|ai|agent)?(?:能|可以|会|支持)"
-    r"(?:做些什么|做什么|干什么|干嘛|帮我做什么|帮我干嘛|提供什么(?:功能|服务)|查什么|回答什么)"
-    r"|你是谁|(?:帮我)?介绍一下你自己|自我介绍|你有(?:什么|哪些)功能|功能介绍|怎么用|使用说明|帮助|help)"
-    r"(?:呢|呀|啊|吗)?[？?！!。.\s]*",
-    re.IGNORECASE,
-)
-
-_CATALOG_RE = re.compile(
-    r"^(?:请问|帮我看看|查一下)?(?:当前|这个)?知识库(?:里|中)?(?:有|包含|收录了|都有)(?:哪些|什么)(?:文档|资料|文件|制度|内容|数据|报告)(?:呢|呀|吗)?[？?！!。.\s]*$"
-    r"|^(?:列出|查看|展示)(?:一下)?(?:知识库|所有|全部)?(?:文档|目录|清单)[？?！!。.\s]*$",
-    re.IGNORECASE,
-)
+BLOCKED = {"unsafe", "forbidden"}
 
 
 @dataclass(frozen=True)
 class IntentReply:
     intent: str
     answer: str
+    documents: list[list[str]] = field(default_factory=list)
 
 
-def classify_conversational_intent(question: str) -> str | None:
-    text = question.strip()
-    if not text or len(text) > 40:
-        return None
-    # 问候只作为前缀。剩余内容必须完整匹配，未匹配时原问题照常进入检索。
-    greeting = _GREETING_PREFIX.match(text)
-    if greeting:
-        text = text[greeting.end():]
-        if not text:
-            return "greeting"
-    if _CAPABILITY_RE.fullmatch(text):
-        return "capability"
-    if _CATALOG_RE.fullmatch(text):
-        return "catalog"
-    return None
+def _clarify(question: str) -> str:
+    if "报" in question:
+        return "你想报销哪笔费用？请告诉我费用类型和发生场景，比如出差住宿或市内交通。"
+    if "审批" in question or "申请" in question:
+        return "你要办理哪件事？告诉我申请事项，我再帮你查流程和审批人。"
+    if "比" in question or "区别" in question:
+        return "你想比较哪两项内容？可以给我文件名、产品名或具体条款。"
+    return "你指的是哪件事？请补充具体对象或文件名，我再帮你查。"
+
+
+def _social_reply(question: str) -> str:
+    if re.search(r"再见|拜拜|回头见|下次见|晚安|bye", question, re.I):
+        return "再见！下次有需要，随时来问我。"
+    if re.search(r"谢|辛苦|thank|感谢", question, re.I):
+        return "不客气！如果还有需要核对的地方，可以继续问我。"
+    return "你好！我是你的知识库问答助手。你想查什么？"
 
 
 def _categorize_doc(name: str) -> str:
     if name.startswith(("中华人民共和国", "国务院")):
         return "国家核心法律法规"
-    if any(k in name for k in ("财报", "财务", "预算", "应收", "折旧", "报销", "差旅", "并购", "投资")):
+    if any(
+        k in name
+        for k in (
+            "财报",
+            "财务",
+            "预算",
+            "应收",
+            "折旧",
+            "报销",
+            "差旅",
+            "并购",
+            "投资",
+        )
+    ):
         return "财务、预算与报销"
-    if any(k in name for k in ("治理", "信息披露", "合同", "商业秘密", "知识产权", "数据分类", "采购", "反舞弊", "隐私")):
+    if any(
+        k in name
+        for k in (
+            "治理",
+            "信息披露",
+            "合同",
+            "商业秘密",
+            "知识产权",
+            "数据分类",
+            "采购",
+            "反舞弊",
+            "隐私",
+        )
+    ):
         return "公司治理、法务与合规"
-    if any(k in name for k in ("员工", "职级", "OKR", "绩效", "限制性股票", "RSU", "入职", "离职", "福利", "考勤", "办公")):
+    if any(
+        k in name
+        for k in (
+            "员工",
+            "职级",
+            "OKR",
+            "绩效",
+            "限制性股票",
+            "RSU",
+            "入职",
+            "离职",
+            "福利",
+            "考勤",
+            "办公",
+        )
+    ):
         return "人力、薪酬与行政"
-    if any(k in name for k in ("架构", "网关", "接口", "PostgreSQL", "发布", "故障", "事故复盘", "安全", "研发", "IT服务", "产品技术规格")):
+    if any(
+        k in name
+        for k in (
+            "架构",
+            "网关",
+            "接口",
+            "PostgreSQL",
+            "发布",
+            "故障",
+            "事故复盘",
+            "安全",
+            "研发",
+            "IT服务",
+            "产品技术规格",
+        )
+    ):
         return "研发、架构与安全运维"
     if any(k in name for k in ("定价", "POC", "招投标", "工单", "售后", "客户")):
         return "产品定价、商务与交付"
@@ -84,9 +123,33 @@ def _title(name: str) -> str:
     return re.sub(r"^\d+[-_.、]\s*", "", re.sub(r"\.[A-Za-z]{2,8}$", "", name))
 
 
-def _sample_questions(groups: dict[str, list[str]]) -> str:
+def _capability_answer(question: str, library: str) -> str:
+    if re.search(r"扫描|图片|OCR", question, re.I):
+        return "我能查询已识别成文字并完成入库的内容。扫描件能否查到，取决于入库时是否成功识别。"
+    if re.search(r"联网|网上搜|外网", question):
+        return (
+            "我从当前知识库里你有权查阅的资料中找依据，不会在问答过程中直接搜索互联网。"
+        )
+    if re.search(r"出处|引用|原文|页码", question):
+        return "回答中的引用编号可以打开对应的原文片段。PDF 有页码和位置数据时，还可以查看原页标记。"
+    if re.search(r"多份|几份|两份|多个|对比|比较", question):
+        return "我可以查阅多份文件并比较相同条款。请告诉我文件名、版本和比较重点，方便我逐项核对。"
+    if re.search(r"记住|上下文|追问", question):
+        return "在同一对话里，我会结合最近的问答理解追问。开始新对话时，请重新说明要查询的对象。"
+    if re.search(r"档案|刚上传|入库", question):
+        return "我只能检索已处理完成、且你有权查看的文档。可以在文档页查看文件状态。"
+    if re.search(r"没有答案|查不到", question):
+        return "缺少必要条件时，我会追问。找不到足够依据时，我会说明缺少什么，不把推测当成规定。"
+    return (
+        f"你好！我是「{library}」的问答助手。"
+        "我可以帮你查制度、对比不同文件的规定，也能根据资料做计算。"
+        "点击回答里的引用编号，就能核对原文。"
+    )
+
+
+def _sample_questions(names: list[str]) -> str:
     """用当前用户可见的文档生成示例，不同分类各取一份。"""
-    titles = [_title(items[0]) for items in groups.values()][:3]
+    titles = [_title(name) for name in names]
     questions = [f"《{titles[0]}》主要规定了什么？"]
     if len(titles) > 1:
         questions.append(f"《{titles[1]}》里有哪些关键数字和适用条件？")
@@ -97,62 +160,92 @@ def _sample_questions(groups: dict[str, list[str]]) -> str:
 
 async def try_handle_conversational_intent(
     question: str,
-    permissions: list[str] | None,
+    permissions: list[str],
     session: AsyncSession,
+    *,
+    rule: str | None = None,
+    has_context: bool = False,
 ) -> IntentReply | None:
-    intent = classify_conversational_intent(question)
-    if intent is None:
+    intent = rule or classify_conversational_intent(question) or "business"
+    if intent == "clarify" and has_context:
+        intent = "business"
+    source = "rule"
+    if intent == "business" and (
+        settings.intent_model
+        and not has_context
+        and not requires_planning(question)
+        and may_need_classifier(question)
+    ):
+        from app.agent.intent_model import classify_ambiguous
+
+        predicted = await classify_ambiguous(question)
+        if predicted:
+            intent = predicted
+            source = "model"
+
+    record = trace.get()
+    if record is not None:
+        record.update(intent=intent, intent_source=source)
+        if intent in BLOCKED:
+            record["question"] = "（已拦截的操作请求）"
+    if intent == "business":
+        return None
+    if intent in BLOCKED:
+        from app.services import audit
+
+        audit.record(session, "chat.blocked", library_id=base_id.get(), intent=intent)
+        answer = (
+            "我不能绕过访问限制或提供受保护的内部信息。需要查阅资料时，请通过正式流程申请权限。"
+            if intent == "unsafe"
+            else "我不能在问答中直接执行管理操作。你可以告诉我想办理的事项，我可以帮你查申请流程。"
+        )
+        return IntentReply(intent, answer)
+    if intent == "greeting":
+        return IntentReply(intent, _social_reply(question))
+    if intent == "clarify":
+        return IntentReply(intent, _clarify(question))
+    if intent == "off_topic":
+        return IntentReply(
+            intent,
+            "我主要帮你查询企业资料。你可以问我制度、业务流程，或让我比较两份文件。",
+        )
+    if intent not in ("catalog", "capability"):
         return None
 
     lib_name = (
         await session.scalar(select(Library.name).where(Library.id == base_id.get()))
         or "企业知识库"
     )
-    if intent == "greeting":
-        return IntentReply(
-            intent=intent,
-            answer=f"你好！我是「{lib_name}」的问答助手。你想查什么？",
-        )
-
-    where = _permission_where(permissions)
-    doc_names = list(
-        (
-            await session.scalars(
-                select(Document.name)
-                .where(where, Document.status == "ready")
-                .order_by(Document.name)
-            )
-        ).all()
+    rows = await session.execute(
+        select(Document.id, Document.name)
+        .where(_permission_where(permissions), Document.status == "ready")
+        .order_by(Document.name, Document.id)
     )
-
-    groups: dict[str, list[str]] = {}
-    for name in doc_names:
-        groups.setdefault(_categorize_doc(name), []).append(name)
-
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for doc_id, name in rows:
+        groups.setdefault(_categorize_doc(name), []).append((str(doc_id), name))
+    total = sum(len(items) for items in groups.values())
+    displayed: list[tuple[str, str]] = []
     if intent == "catalog":
-        lines = [
-            f"当前知识库 **「{lib_name}」** 中，按你的账号权限共可访问 **{len(doc_names)} 份** 已就绪文档：",
-            "",
-        ]
-        for cat, items in groups.items():
-            preview = "、".join(items[:6])
-            more = f" 等 {len(items)} 份" if len(items) > 6 else f"（{len(items)} 份）"
-            lines.append(f"- **{cat}**：{preview}{more}")
-        lines.append("")
-        lines.append("你可以直接针对上述任意制度、财报表格、技术架构或法律法规提问，我会定位原文并附带可点击引用。")
+        if not total:
+            return IntentReply(intent, "当前知识库里还没有你可以查阅的就绪文档。")
+        lines = [f"「{lib_name}」中，你当前可以查阅 **{total} 份文档**。", ""]
+        for category, items in groups.items():
+            displayed.extend(items[:6])
+            names = "、".join(name for _, name in items[:6])
+            lines.append(f"- **{category}（{len(items)} 份）** {names}")
+        if len(displayed) < total:
+            lines.append("\n每类最多展示 6 份，完整列表可以在文档页查看。")
         answer = "\n".join(lines)
     else:
-        answer = (
-            f"你好！我是「{lib_name}」的问答助手。"
-            "我可以帮你查制度、对比不同文件的规定，也能根据资料做计算。"
-            "点击回答里的引用编号，就能核对原文。"
-        )
-        if doc_names:
+        answer = _capability_answer(question, lib_name)
+        if total:
+            displayed = [items[0] for items in groups.values()][:3]
+            examples = _sample_questions([name for _, name in displayed])
             answer += (
-                f"\n\n你当前可以查阅 **{len(doc_names)} 份文档**。试试这样问我：\n\n"
-                + _sample_questions(groups)
+                f"\n\n你当前可以查阅 **{total} 份文档**。试试这样问我：\n\n{examples}"
             )
         else:
             answer += "\n\n当前知识库里还没有你可以查阅的就绪文档。"
 
-    return IntentReply(intent=intent, answer=answer)
+    return IntentReply(intent, answer, [list(pair) for pair in displayed])

@@ -9,6 +9,7 @@ from uuid import UUID
 import time
 
 import anyio
+from app.agent.routing import requires_planning
 from app.core.metrics import begin, finish
 from app.core.scope import credential_key_id, strategy
 from app.services.usage import save_trace
@@ -189,34 +190,9 @@ async def stream_chat(
     mode = payload.mode
     if mode == "auto":
         q = payload.question
-        multi_q = q.count("？") + q.count("?") >= 2
         mode = (
             "agent"
-            if multi_q
-            or len(q) > 28
-            or any(
-                x in q
-                for x in (
-                    "对比",
-                    "比较",
-                    "分别",
-                    "分析",
-                    "排查",
-                    "以及",
-                    "同时",
-                    "并且",
-                    "计算",
-                    "同比",
-                    "增长",
-                    "费用率",
-                    "变化",
-                    "冲突",
-                    "变更",
-                    "调整",
-                    "审批",
-                    "汇总",
-                )
-            )
+            if requires_planning(q)
             else "graph"
             if any(x in q for x in ("依赖", "关联", "负责", "维护", "上游", "下游"))
             else "hybrid"
@@ -230,7 +206,7 @@ async def stream_chat(
     checked = 0.0
     try:
         async with aclosing(
-            service.stream_answer(conversation_id, payload.question, current_user=user)
+            service.stream_answer(conversation_id, payload.question, current_user=user, rule=_quota)
         ) as stream:
             async for item in stream:
                 name, data = item["event"], item["data"]
@@ -264,6 +240,9 @@ async def stream_chat(
                     record.setdefault(first, round((time.perf_counter() - start) * 1000))
                 if name == "message_end":
                     record.update(status="ok", refused=data["refused"])
+                    record["intent"] = data.get("intent", "business")
+                    if data.get("blocked"):
+                        record["blocked"] = True
                 if name == "error":
                     record["status"] = "error"
                 yield ServerSentEvent(data=data, event=name)
