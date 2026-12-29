@@ -535,7 +535,7 @@ async def test_request_id_metrics_and_status(api, monkeypatch):
     async def down(_):
         raise ConnectionError
 
-    monkeypatch.setattr(system_status, "database_ok", down)
+    monkeypatch.setattr(system_status, "_database_ready", down)
     await api.call("GET", "/health/ready", expect=503)
 
 
