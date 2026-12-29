@@ -1,7 +1,7 @@
 """按 README 全库口径复测，每题每档仅跑一次，不创建实验记录。
 
 在仓库根目录运行（调用计费模型）：
-PYTHONPATH=backend backend/.venv/bin/python scripts/compare_benchmark.py \
+./scripts/cloud.sh compare-benchmark \
     --modes vector hybrid graph agent --out data/bench-before
 """
 
@@ -24,6 +24,12 @@ def parse_args():
     parser.add_argument("--modes", nargs="+", choices=MODES, required=True)
     parser.add_argument("--datasets", nargs="+", choices=DATASETS, default=DATASETS)
     parser.add_argument("--library", type=int, default=1)
+    parser.add_argument(
+        "--expected-documents",
+        type=int,
+        default=82,
+        help="校验就绪文档数，历史快照 82（默认），新企业库 71。",
+    )
     parser.add_argument("--concurrency", type=int, choices=range(1, 13), default=4)
     args = parser.parse_args()
     args.out = (ROOT / args.out).resolve()
@@ -74,8 +80,10 @@ async def run(args):
             .select_from(Document)
             .where(Document.library_id == args.library, Document.status == "ready")
         )
-        if count != 82:
-            raise SystemExit(f"需要 82 份就绪文档，当前为 {count} 份，停止复测")
+        if count != args.expected_documents:
+            raise SystemExit(
+                f"需要 {args.expected_documents} 份就绪文档，当前为 {count} 份，停止复测"
+            )
         snapshot = await signature(db)
 
     async def check_snapshot():
@@ -109,6 +117,7 @@ async def run(args):
         embedding=settings.embedding_model,
         rerank=settings.rerank_model,
         verify_answer=settings.verify_answer_enabled,
+        goal_rerank_timeout=getattr(settings, "agent_goal_rerank_timeout", None),
         files={
             name: hashlib.sha256(
                 (DATASETS_DIR / f"{name}.jsonl").read_bytes()
