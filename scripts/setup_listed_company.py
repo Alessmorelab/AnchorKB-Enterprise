@@ -3,9 +3,10 @@
 执行内容：
 1. 将默认知识库（id=1）命名为「星图数科·企业全景知识库」，配置 12 组企业高频实体别名；
 2. 创建模拟公司部门角色与演示成员账号（研发成员 dev_lin、财务专员 fin_chen），验证 RBAC 隔离；
-3. 按顺序导入全部 40 份「星图数科」原创上市公司文档（把 40-2026-09 组织调整通知放到最后导入，
-   使其与 25-架构总览产生真实单值冲突，自动在 Wiki 待审核生成红绿 Diff 提案）；
-4. 导入 31 份法律法规，默认共 71 份。指定 --include-demo 可额外导入 8 份通用演示文档。
+3. 按编号导入 56 份「星图数科」原创公司文档（40-2026-09 组织调整通知排在 25-架构总览之后，
+   产生真实单值冲突，自动在 Wiki 待审核生成红绿 Diff 提案）；
+4. 导入 31 份法律法规，默认共 87 份。指定 --include-demo 可额外导入 8 份通用演示文档。
+已经就绪的文档会跳过，知识库里已有前 40 份时只补后面新增的。
 """
 
 from __future__ import annotations
@@ -153,7 +154,7 @@ def setup_aliases(client: httpx.Client) -> None:
 def collect_documents(*, include_demo: bool = False) -> list[tuple[Path, list[str]]]:
     plan: list[tuple[Path, list[str]]] = []
 
-    # 1. 40 份「星图数科」原创上市公司文档（40-组织调整通知保持最后，确保触发 Wiki 待审冲突）
+    # 1. 56 份「星图数科」原创公司文档，按编号顺序导入（40 号晚于 25 号，触发 Wiki 待审冲突）
     listed_manifest = json.loads(
         (LISTED_DIR / "manifest.json").read_text(encoding="utf-8")
     )
@@ -188,12 +189,15 @@ def collect_documents(*, include_demo: bool = False) -> list[tuple[Path, list[st
 def main() -> None:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="导入星图数科 40 份公司文档和 31 份法律法规，默认共 71 份。",
+        description="导入星图数科 56 份公司文档和 31 份法律法规，默认共 87 份。",
     )
     parser.add_argument(
         "--include-demo",
         action="store_true",
-        help="额外导入 8 份通用演示文档，共 79 份。",
+        help="额外导入 8 份通用演示文档，共 95 份。",
+    )
+    parser.add_argument(
+        "--base-url", default="http://127.0.0.1:8100/api/", help="后端接口地址"
     )
     args = parser.parse_args()
 
@@ -217,9 +221,7 @@ def main() -> None:
         f"计划向「星图数科·企业全景知识库 (id=1)」导入 {len(plan)} 份文档", flush=True
     )
 
-    with httpx.Client(
-        base_url="http://127.0.0.1:8100/api/", timeout=120.0, trust_env=False
-    ) as client:
+    with httpx.Client(base_url=args.base_url, timeout=120.0, trust_env=False) as client:
         tok = (
             client.post(
                 "auth/login", json={"username": "admin", "password": credential()}
@@ -232,12 +234,18 @@ def main() -> None:
         setup_roles_and_members(client)
         setup_aliases(client)
 
-        existing = {
-            d["name"]: d
-            for d in client.get("documents", params={"page": 1, "page_size": 100})
-            .raise_for_status()
-            .json()["items"]
-        }
+        # 接口每页最多 100 份，文档较多时逐页取完，否则后面的会被当成缺失重复上传
+        existing, page = {}, 1
+        while True:
+            batch = (
+                client.get("documents", params={"page": page, "page_size": 100})
+                .raise_for_status()
+                .json()["items"]
+            )
+            existing.update({d["name"]: d for d in batch})
+            if len(batch) < 100:
+                break
+            page += 1
 
         t_all = time.perf_counter()
         ok = 0

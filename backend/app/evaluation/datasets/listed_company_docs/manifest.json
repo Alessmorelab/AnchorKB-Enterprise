@@ -2,8 +2,8 @@
   "synthetic": true,
   "notice": "模拟企业与虚构经营数据，仅用于软件测试。",
   "company": "星图数科股份有限公司（688688.SH）",
-  "total_files": 40,
-  "total_bytes": 519521,
+  "total_files": 56,
+  "total_bytes": 756373,
   "departments": [
     "finance",
     "governance",
@@ -406,6 +406,143 @@
       "description": "2026-09-15生效的组织调整通知（与旧架构文档产生单值冲突，触发Wiki红绿Diff待审核！）",
       "size_bytes": 1040,
       "sha256": "c5e95c4fda8cfb16b50529855bf41df28ea32600495716cb952916b6f87dd63d"
+    },
+    {
+      "filename": "41-印章证照管理与用印审批办法.md",
+      "department": "governance",
+      "permission_tags": [],
+      "description": "六类印章的保管分工、用印审批与时限、印章外带和证照借用",
+      "size_bytes": 2143,
+      "sha256": "ac930cc83d40b12c34b748f7b18ce7408f4e6a1f409b41ab97f26cce13cfc3d6"
+    },
+    {
+      "filename": "42-客户开票、红冲与发票交付管理规范.md",
+      "department": "finance",
+      "permission_tags": [
+        "finance",
+        "sales"
+      ],
+      "description": "对客户开具发票的条件、时限、税率以及抬头填错后的红冲重开流程",
+      "size_bytes": 1766,
+      "sha256": "449e2156a612aba5d49b918b58844b4f56d3871b1cfdad1381ca0e68924921bf"
+    },
+    {
+      "filename": "43-招聘需求、面试评估与内部推荐奖励办法.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "招聘需求审批、各职级面试轮次、内推奖金标准与发放条件",
+      "size_bytes": 1769,
+      "sha256": "a1c91600211525fc72212461fefcdd3f1f6d7b3b0698918359bbbe708928014e"
+    },
+    {
+      "filename": "44-外部培训、认证与服务期协议管理办法.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "公司出资培训的审批权限、服务期长短与提前离职返还规则",
+      "size_bytes": 1770,
+      "sha256": "18bf45df025a1bcdfb91dd91c7b6d213c4325f30b8bb82e27451944f193729f9"
+    },
+    {
+      "filename": "45-混合办公与远程办公管理规定.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "每周远程天数、异地远程审批、信息安全要求和居家办公补贴",
+      "size_bytes": 1668,
+      "sha256": "ce9774892a122ab88bd94f2d264a502da68ad298397b4fddba5f2dfb1cef7e54"
+    },
+    {
+      "filename": "46-IT服务目录与办公设备配置标准.xlsx",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "IT 服务事项与时限、各岗位电脑配置和更换年限、软件开通方式（XLSX）",
+      "size_bytes": 8383,
+      "sha256": "fda205b11cf1972059f610c8e76ac7e4e704440f92bdf0c7047324a5c9384b7b"
+    },
+    {
+      "filename": "47-社保公积金与员工证明办理指南.docx",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "参保起止规则、各类证明办理时限、工伤与生育津贴申报（DOCX）",
+      "size_bytes": 38008,
+      "sha256": "fe21fdc74c3f3f06d86da1e68954d9148bdc77f20e2af1017a74e575542c5fdf"
+    },
+    {
+      "filename": "48-办事指引与对接部门速查表.xlsx",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "常见事项找哪个部门、分机号码与依据文件（XLSX）",
+      "size_bytes": 6797,
+      "sha256": "a4cf16713092798e69b4063a3c662ed019793ecf542f8644242392149546a462"
+    },
+    {
+      "filename": "49-生成式AI工具使用规范.md",
+      "department": "security",
+      "permission_tags": [],
+      "description": "三类 AI 工具可以输入哪些数据、输出核对要求、新工具准入与违规处理",
+      "size_bytes": 2072,
+      "sha256": "457a59ac141ee1b4b43cde4b1ebf2a5145c40887854238fca41106d35c32aa7e"
+    },
+    {
+      "filename": "50-档案分类与保存期限管理办法.md",
+      "department": "governance",
+      "permission_tags": [],
+      "description": "各类档案的保存年限、移交、借阅与到期销毁流程",
+      "size_bytes": 1783,
+      "sha256": "b2b4f7f4c6091bccaa32e579fb84fcc06e132737e4f3646024bed7d320431399"
+    },
+    {
+      "filename": "51-员工奖惩与违纪处理办法.md",
+      "department": "hr",
+      "permission_tags": [],
+      "description": "即时奖励标准、四级违纪行为与处理结果、调查程序和申诉时限",
+      "size_bytes": 2076,
+      "sha256": "77f6eb9c8626dd51465f109188035fe6ce626127d4111dbc9a62ac5165f679ed"
+    },
+    {
+      "filename": "52-办公场所突发事件与极端天气应急预案.md",
+      "department": "governance",
+      "permission_tags": [],
+      "description": "火灾、急病、极端天气、停电断网时怎么做，以及预警下的到岗安排",
+      "size_bytes": 1839,
+      "sha256": "0658b347bf3e331c2dc9b00b1002f8af524383125c8e3f6789ba09f690d7cd2d"
+    },
+    {
+      "filename": "53-信息安全与防诈骗培训课件.pptx",
+      "department": "security",
+      "permission_tags": [],
+      "description": "钓鱼邮件、冒充领导转账、AI 换脸、设备丢失和误发资料的处置步骤（PPTX）",
+      "size_bytes": 48482,
+      "sha256": "6a5774417dae0cb477347993c0555a8ca194a234f03125a515c3598b2d56e4a9"
+    },
+    {
+      "filename": "54-客户健康度、续约与流失预警管理办法.md",
+      "department": "sales",
+      "permission_tags": [
+        "sales"
+      ],
+      "description": "健康度评分、到期前续约节奏、续约报价规则与到期后的数据处理",
+      "size_bytes": 1518,
+      "sha256": "a1feff39dbd6c9de5237a8a511999adccd25d0fd09e5c54e8692c6875e2e696e"
+    },
+    {
+      "filename": "55-企业AI知识库客户常见问题解答.pdf",
+      "department": "sales",
+      "permission_tags": [],
+      "description": "面向客户的常见问题：文件格式、扫描件、升级维护、用户数、退订与导出（PDF）",
+      "size_bytes": 114949,
+      "sha256": "e831095953552a9a616f1be9a1534c0ae569f148a9eed9e3614030b704fa519e"
+    },
+    {
+      "filename": "56-标准合同关键条款与谈判底线.md",
+      "department": "legal",
+      "permission_tags": [
+        "legal",
+        "sales",
+        "finance"
+      ],
+      "description": "销售合同八项关键条款的标准文本、可让步范围和需要升级审批的情形",
+      "size_bytes": 1829,
+      "sha256": "6df024a1f419acd49066a4a19b828ca3e79fb96a504d9d0d125b28d778ac47d0"
     }
   ]
 }

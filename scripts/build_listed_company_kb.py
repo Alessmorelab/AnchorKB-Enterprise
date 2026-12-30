@@ -1,6 +1,9 @@
-"""生成虚构的科创板上市公司「星图数科股份有限公司（688688.SH）」全套企业 AI 知识库文档（40 份）。
+"""生成虚构的科创板上市公司「星图数科股份有限公司（688688.SH）」全套企业 AI 知识库文档（56 份）。
 
-覆盖上市公司 5 大核心业务域与 4 种企业办公格式：
+默认只补齐缺少的文件。PDF 和 Office 文件每次生成的字节都不同，重写会让已入库文档的指纹
+对不上；确需重新生成时加 --force。41–56 号日常办事类文档的内容在 company_daily_docs.py。
+
+1–40 号覆盖上市公司 5 大核心业务域与 4 种企业办公格式：
 - 34 份深度中文 Markdown（公司治理、上市合规、财务预算、HR薪酬绩效、研发架构、故障复盘、商业化交付、组织调整冲突通知）
 - 4 份带真实边框表格的中文多页 PDF（2025 年报决算、2026 上半年财务快报、星穹网关 Runbook、产品定价与 SLA 承诺书）
 - 1 份带多级标题与 Word 表格的真实 DOCX（财务共享中心费用报销与付款 SOP）
@@ -15,11 +18,14 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import company_daily_docs
 from docx import Document as DocxDocument
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -983,7 +989,9 @@ MARKDOWN_DOCS: list[tuple[str, str, list[str], str, str]] = [
 ]
 
 
-def _generate_all_pdfs(out_dir: Path) -> list[tuple[str, str, list[str], str]]:
+def _generate_all_pdfs(
+    out_dir: Path, write: Callable[[Path, Callable[[Path], None]], None]
+) -> list[tuple[str, str, list[str], str]]:
     pdf_specs = [
         (
             "09-星图数科2025年度财务决算与经营分析报告.pdf",
@@ -1154,14 +1162,21 @@ def _generate_all_pdfs(out_dir: Path) -> list[tuple[str, str, list[str], str]]:
 
     meta = []
     for filename, dept, tags, desc, title, sub, secs in pdf_specs:
-        _write_pdf(out_dir / filename, title, sub, secs)
+        write(
+            out_dir / filename,
+            lambda p, args=(title, sub, secs): _write_pdf(p, *args),
+        )
         meta.append((filename, dept, tags, desc))
     return meta
 
 
-def build() -> None:
+def build(*, force: bool = False) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     records: list[DocRecord] = []
+
+    def write(path: Path, make: Callable[[Path], None]) -> None:
+        if force or not path.exists():
+            make(path)
 
     def add_record(filename: str, dept: str, tags: list[str], desc: str) -> None:
         data = (OUT_DIR / filename).read_bytes()
@@ -1177,14 +1192,15 @@ def build() -> None:
         )
 
     for filename, dept, tags, desc, content in MARKDOWN_DOCS:
-        (OUT_DIR / filename).write_text(content.strip() + "\n", encoding="utf-8")
+        text = content.strip() + "\n"
+        write(OUT_DIR / filename, lambda p, t=text: p.write_text(t, encoding="utf-8"))
         add_record(filename, dept, tags, desc)
 
-    for filename, dept, tags, desc in _generate_all_pdfs(OUT_DIR):
+    for filename, dept, tags, desc in _generate_all_pdfs(OUT_DIR, write):
         add_record(filename, dept, tags, desc)
 
     docx_name = "15-费用报销与资金付款SOP(财务共享中心操作手册).docx"
-    _write_docx(OUT_DIR / docx_name)
+    write(OUT_DIR / docx_name, _write_docx)
     add_record(
         docx_name,
         "finance",
@@ -1193,13 +1209,18 @@ def build() -> None:
     )
 
     html_name = "27-天枢订单中心与凌霄清结算接口契约及日终对账规范.html"
-    _write_html(OUT_DIR / html_name)
+    write(OUT_DIR / html_name, _write_html)
     add_record(
         html_name,
         "rd",
         ["rd", "finance"],
         "天枢订单中心与凌霄清结算接口超时/重试/对账差错分级规范（HTML）",
     )
+
+    for filename, dept, tags, desc in company_daily_docs.build(
+        OUT_DIR, write, _write_pdf
+    ):
+        add_record(filename, dept, tags, desc)
 
     records.sort(key=lambda r: r.filename)
     manifest = {
@@ -1221,4 +1242,6 @@ def build() -> None:
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description="生成「星图数科」知识库文档")
+    parser.add_argument("--force", action="store_true", help="覆盖已有文件")
+    build(force=parser.parse_args().force)

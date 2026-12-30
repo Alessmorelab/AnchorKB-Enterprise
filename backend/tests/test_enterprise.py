@@ -1,5 +1,6 @@
 """单元测试：逐句核验拆分、四档评测指标聚合与 PDF 表格重建。"""
 
+import json
 from pathlib import Path
 import io
 from types import SimpleNamespace
@@ -158,7 +159,9 @@ def test_listed_company_dataset_integrity():
     listed_dir = Path(DATASETS_DIR) / "listed_company_docs"
     assert listed_dir.is_dir()
     existing_files = {p.name for p in listed_dir.iterdir() if p.is_file()}
-    assert len([f for f in existing_files if f != "manifest.json"]) == 40
+    manifest = json.loads((listed_dir / "manifest.json").read_text(encoding="utf-8"))
+    listed = {item["filename"] for item in manifest["files"]}
+    assert len(listed) == 56 and listed == existing_files - {"manifest.json"}
     refusal_cases = [c for c in cases if c.should_refuse]
     multi_doc_cases = [c for c in cases if len(c.expected_document_names) >= 2]
     assert len(refusal_cases) >= 3
