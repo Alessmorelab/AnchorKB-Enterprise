@@ -14,6 +14,7 @@ from app.db.repositories.ingestion_task_repo import IngestionTaskRepository
 from app.db.session import AsyncSessionLocal
 from app.ingestion.knowledge import extract
 from app.services import audit
+from app.services.outdated import STALE, narrow
 
 # 多值关系（例如依赖、包含）允许同时成立。单值属性冲突进入审批。
 SINGLE = {
@@ -67,13 +68,19 @@ def change(row, state, actor):
     row.history = [*row.history, event(state, actor)]
 
 
-async def group(session, subject, relation, tags, include_doc=None):
+async def group(session, subject, relation, tags, document_id):
+    """其他文档中同一可见范围的同名属性。
+
+    同一份文件列出多个值，说明这个属性本来就分情况（如各密级的保密期限），不是新旧冲突。
+    待审核的事实会隔离整段原文，误判会让用户查不到内容。
+    """
     stmt = (
         select(Fact)
         .join(DocumentChunk, Fact.chunk_id == DocumentChunk.id)
         .join(Document, DocumentChunk.document_id == Document.id)
         .where(
-            (Document.status == "ready") | (Document.id == include_doc),
+            Document.status == "ready",
+            Document.id != document_id,
             Document.library_id == base_id.get(),
             Fact.subject == subject,
             Fact.relation == relation,
@@ -125,6 +132,14 @@ async def compile_document(
                 doc.version += 1
         if task_id:
             await tasks.mark_success(task_id)
+    # 明确早于现有说法的内容会自动归档，同样只隔离那一句
+    async with AsyncSessionLocal() as session:
+        stale = await session.scalars(
+            select(Fact.chunk_id)
+            .join(DocumentChunk)
+            .where(DocumentChunk.document_id == document_id, Fact.state.in_(STALE))
+        )
+        await narrow(session, stale.all())
 
 
 async def prepare_facts(rows, name):
@@ -160,7 +175,6 @@ async def prepare_facts(rows, name):
 
 
 async def save_facts(session, doc, batch, remaining):
-    document_id = doc.id
     groups = {}
     for fact in batch:
         if fact.chunk_id not in remaining:
@@ -169,12 +183,11 @@ async def save_facts(session, doc, batch, remaining):
         if fact.relation in SINGLE:
             key = (fact.subject, fact.relation)
             if key not in groups:
-                groups[key] = await group(
-                    session, *key, doc.permission_tags, document_id
-                )
-            siblings = groups[key]
+                groups[key] = await group(session, *key, doc.permission_tags, doc.id)
             active = [
-                f for f in siblings if f.state == "active" and f.target != fact.target
+                f
+                for f in groups[key]
+                if f.state == "active" and f.target != fact.target
             ]
             if active:
                 # 只自动淘汰明确早于已发布事实的候选。更新或日期不明时必须审核。
@@ -186,7 +199,6 @@ async def save_facts(session, doc, batch, remaining):
                     )
                     else "pending"
                 )
-            siblings.append(fact)
         fact.state = state
         fact.history = [event(state, fact.method)]
         session.add(fact)
@@ -212,16 +224,17 @@ async def review(
     expected = {"accept": "pending", "reject": "pending", "restore": "archived"}
     if fact.revision != revision or fact.state != expected[action]:
         raise ConflictError("条目已变更，请刷新后再审核")
+    stale = set()
     if action == "reject":
         change(fact, "rejected", actor)
+        stale.add(fact.chunk_id)
     else:
         for other in await group(
-            session, fact.subject, fact.relation, doc.permission_tags
+            session, fact.subject, fact.relation, doc.permission_tags, doc.id
         ):
-            if other.id == fact.id:
-                continue
             if other.state == "active" and other.target != fact.target:
                 change(other, "archived", actor)
+                stale.add(other.chunk_id)
             elif other.state in ("pending", "archived"):
                 # 其他审核者必须基于新的对比内容重新确认。
                 other.revision += 1
@@ -233,8 +246,10 @@ async def review(
         target_name=f"{fact.subject} {fact.relation} {fact.target}",
         result={"accept": "采用", "reject": "驳回", "restore": "恢复"}[action],
     )
+    result = {"state": fact.state, "revision": fact.revision}
     await session.commit()
-    return {"state": fact.state, "revision": fact.revision}
+    await narrow(session, stale)
+    return result
 
 
 async def retag(session, doc, tags):
@@ -249,7 +264,7 @@ async def retag(session, doc, tags):
     for f in current:
         f.revision += 1
         if f.state == "active" and f.relation in SINGLE:
-            siblings = await group(session, f.subject, f.relation, tags)
+            siblings = await group(session, f.subject, f.relation, tags, doc.id)
             if any(
                 other.state == "active" and other.target != f.target
                 for other in siblings

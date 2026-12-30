@@ -256,13 +256,14 @@ async def list_document_chunks(
     session: DbSession,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    full: bool = Query(False, description="返回片段全文，而不只是开头"),
 ) -> DocumentChunkListResponse:
     service = DocumentService(session)
     items, total, stats = await service.list_chunks(
         document_id, page, page_size, permission_tags=_viewer_tags(user)
     )
     return DocumentChunkListResponse(
-        items=[DocumentChunkRead.from_orm_chunk(c) for c in items],
+        items=[DocumentChunkRead.from_orm_chunk(c, full) for c in items],
         total=total,
         page=page,
         page_size=page_size,

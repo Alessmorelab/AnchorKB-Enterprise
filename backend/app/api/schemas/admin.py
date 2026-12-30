@@ -73,6 +73,12 @@ class UserUsage(BaseModel):
     last_at: datetime
 
 
+class ModeUsage(BaseModel):
+    mode: str
+    count: int
+    latency: int | None
+
+
 class UsageRead(BaseModel):
     requests: int
     completed: int
@@ -84,6 +90,7 @@ class UsageRead(BaseModel):
     latency: int | None
     p95: int | None
     daily: list[DailyUsage]
+    modes: list[ModeUsage]
     users: list[UserUsage]
 
 

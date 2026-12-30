@@ -111,14 +111,19 @@ async def summary(
 
 async def by_mode(
     session: AsyncSession, *, days: int, user_id: UUID | None = None
-) -> dict[str, int]:
+) -> list[dict]:
+    """各检索方式的提问数和平均耗时，从多到少。"""
     mode = _P["mode"].astext
     rows = await session.execute(
-        select(mode, func.count())
-        .where(*_scope(day_start(days - 1), user_id))
+        select(mode, func.count(), func.avg(case((_OK, _number("latency")))))
+        .where(*_scope(day_start(days - 1), user_id), mode.isnot(None))
         .group_by(mode)
+        .order_by(func.count().desc(), mode)
     )
-    return dict(rows.tuples().all())
+    return [
+        dict(mode=m, count=n, latency=round(avg) if avg is not None else None)
+        for m, n, avg in rows
+    ]
 
 
 async def by_user(session: AsyncSession, *, days: int, limit: int = 100) -> list[dict]:

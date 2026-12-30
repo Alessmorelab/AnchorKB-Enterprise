@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.agent.routing import same_question
 from app.core.config import settings
 from app.core.scope import strategy
 from app.services import chat_service as chat
@@ -33,10 +34,14 @@ def test_resolve_only_clear_comparisons():
         ("公司前年营业额", "公司前年营业额"),
         ("费用明细", "二十元费用明细"),
         ("费用明细", "今年费用明细"),
+        # 向量相似度均超过 0.92，答案却不同甚至相反
+        ("休息日加班可以安排调休吗", "法定节假日加班可以安排调休吗"),
+        ("临时董事会会议要提前多久通知", "董事会定期会议要提前多久通知"),
+        ("公司允许把机密级数据发给外部吗", "公司允许把内部级数据发给外部吗"),
     ],
 )
 @pytest.mark.asyncio
-async def test_different_numeric_constraints_and_relative_dates_miss(
+async def test_similar_but_different_questions_miss(
     monkeypatch, question, cached
 ):
     monkeypatch.setattr(settings, "semantic_cache_enabled", True)
@@ -51,7 +56,7 @@ async def test_different_numeric_constraints_and_relative_dates_miss(
     )
     monkeypatch.setattr(chat, "get_semantic_cache", lambda: cache)
     hit, embedding = await chat.ChatService(AsyncMock())._try_cache_lookup(
-        question, ["rd"]
+        question, ["rd"], ["rd"]
     )
     assert hit is None
     if has_relative_year(question):
@@ -78,10 +83,19 @@ async def test_whitespace_match_still_checks_current_quotes(monkeypatch):
     monkeypatch.setattr(chat, "DocumentChunkRepository", lambda _: repo)
     service = chat.ChatService(AsyncMock())
     for expected in (None, cached):
-        result, _ = await service._try_cache_lookup("A100价格", ["rd"])
+        result, _ = await service._try_cache_lookup("A100价格", ["rd"], ["范围"])
         assert result is expected
         repo.quotes_current.assert_awaited_with({cid: "原文"}, ["rd"])
-    assert chat._cache_question_matches("出差申请如何提交", "如何申请出差")
+        cache.lookup.assert_awaited_with([0.1], ["范围"])
+
+
+def test_same_question_ignores_only_form():
+    for other in ("请问年假有几天？", "你好，年假有几天呀", " 年假 有几天 ", "年假有几天。"):
+        assert same_question("年假有几天", other)
+    for other in ("病假有几天", "年假有几天可以顺延", "年假有几天吗"):
+        assert not same_question("年假有几天", other)
+    # 数字中的小数点不能当作标点忽略
+    assert not same_question("费率1.5是多少", "费率15是多少")
 
 
 @pytest.mark.asyncio
@@ -100,6 +114,7 @@ async def test_only_verified_answers_are_saved(monkeypatch, verified):
     monkeypatch.setattr(chat, "get_semantic_cache", lambda: cache)
     service = chat.ChatService(AsyncMock())
     monkeypatch.setattr(service, "get_conversation", AsyncMock())
+    monkeypatch.setattr(service, "_cache_scope", AsyncMock(return_value=["范围"]))
     monkeypatch.setattr(
         service, "_try_cache_lookup", AsyncMock(return_value=(None, [0.1]))
     )
@@ -125,3 +140,5 @@ async def test_only_verified_answers_are_saved(monkeypatch, verified):
         strategy.reset(token)
     assert events[-1]["event"] == "message_end"
     assert cache.save.await_count == int(bool(verified))
+    if verified:
+        assert cache.save.await_args.kwargs["permission_scope"] == ["范围"]

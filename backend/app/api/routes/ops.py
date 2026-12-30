@@ -92,7 +92,10 @@ async def overview(user: CurrentUser, session: DbSession):
         entities=entities,
         edges=edges,
         wiki=wiki,
-        modes=await usage.by_mode(session, days=7, user_id=owner),
+        modes={
+            m["mode"]: m["count"]
+            for m in await usage.by_mode(session, days=7, user_id=owner)
+        },
         rows=recent,
         **await usage.summary(session, days=7, user_id=owner),
     )

@@ -79,11 +79,13 @@ class DocumentChunkRead(BaseModel):
     page_no: int | None = None
     section_path: str | None = None
     content_excerpt: str
+    # 仅在请求全文时返回，供网页上直接阅读
+    content: str | None = None
     char_count: int
     chunk_hash: str
 
     @classmethod
-    def from_orm_chunk(cls, chunk) -> "DocumentChunkRead":  # type: ignore[no-untyped-def]
+    def from_orm_chunk(cls, chunk, full: bool = False) -> "DocumentChunkRead":  # type: ignore[no-untyped-def]
         content = chunk.content or ""
         excerpt = content[:_CONTENT_EXCERPT_LIMIT]
         if len(content) > _CONTENT_EXCERPT_LIMIT:
@@ -94,6 +96,7 @@ class DocumentChunkRead(BaseModel):
             page_no=chunk.page_no,
             section_path=chunk.section_path,
             content_excerpt=excerpt,
+            content=content if full else None,
             char_count=len(content),
             chunk_hash=chunk.chunk_hash,
         )

@@ -11,25 +11,25 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from langsmith import traceable
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.intent import BLOCKED, try_handle_conversational_intent
-from app.agent.routing import requires_planning
+from app.agent.routing import requires_planning, same_question
 from app.core.config import settings
 from app.core.metrics import stage
-from app.core.scope import step_sink, strategy, trace
+from app.core.scope import base_id, step_sink, strategy, trace
 from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.observability import build_trace_url, get_current_trace_id
-from app.db.models import AnswerCitation, Conversation, Message, User
+from app.db.models import AnswerCitation, Conversation, Document, Message, User
 from app.db.repositories.chunk_repo import DocumentChunkRepository
 from app.db.repositories.citation_repo import AnswerCitationRepository
 from app.db.repositories.conversation_repo import ConversationRepository
 from app.db.session import AsyncSessionLocal
 from app.ingestion import embedder
 from app.llm.answer_verifier import VerifyResult
-from app.llm.prompts import REFUSAL_ANSWER
+from app.llm.prompts import NOT_FOUND_ANSWER, REFUSAL_ANSWER
 from app.retrieval.vector_retriever import RetrievedChunk
 from app.services.permission_service import (
     WILDCARD_PERMISSION_TAG,
@@ -38,20 +38,11 @@ from app.services.permission_service import (
 from app.services.semantic_cache_service import CachedAnswer, get_semantic_cache
 from app.workflows.graph import get_rag_graph
 from app.workflows.nodes import load_context, stream_generate
+from app.workflows.nodes.generate import NO_EVIDENCE
 from app.workflows.nodes.normalize_query import has_relative_year
 from app.workflows.rag_state import RAGState
 
 logger = get_logger(__name__)
-
-
-def _cache_question_matches(question: str, cached_question: str) -> bool:
-    """向量相似度不能区分年份、金额、单位、比例与型号，任一侧含数字就要求原问一致。"""
-    if not cached_question or has_relative_year(cached_question):
-        return False
-    if (requires_planning(question) or requires_planning(cached_question)
-        or any(c.isnumeric() or c in "两%％" for c in question + cached_question)):
-        return "".join(question.split()) == "".join(cached_question.split())
-    return True
 
 
 def _build_query_route_payload(state: RAGState) -> dict:
@@ -364,12 +355,15 @@ class ChatService:
 
                 state["force_plan"] = requires_planning(question)
 
-                # 2. 语义缓存：相似度阈值 + 权限范围一致才视为命中。
+                # 2. 答案缓存：同一问题、权限、策略和资料版本才命中。
                 # 命中时跳过整个图与 LLM，直接发缓存答案
                 cache_hit = query_embedding = None
-                if not state.get("chat_history") and strategy.get() == "agent":
+                cache_scope: list[str] = []
+                if settings.semantic_cache_enabled and not state.get("chat_history"):
+                    cache_scope = await self._cache_scope(session, permissions)
+                    await session.commit()
                     cache_hit, query_embedding = await self._try_cache_lookup(
-                        question, permissions
+                        question, permissions, cache_scope
                     )
                 if cache_hit is not None:
                     async for event in self._stream_cache_hit(
@@ -446,10 +440,7 @@ class ChatService:
                         yield {"event": "token", "data": {"delta": state["answer"]}}
                     elif state.get("refused"):
                         state["intent"] = "insufficient_evidence"
-                        state["answer"] = (
-                            "在你当前可以查阅的资料中，我没有找到足够依据。"
-                            "请补充要查询的文件名、适用对象或时间范围。"
-                        )
+                        state["answer"] = NOT_FOUND_ANSWER
                         yield {
                             "event": "token",
                             "data": {"delta": state["answer"]},
@@ -491,15 +482,19 @@ class ChatService:
                         # 6. 答案校验，verify 失败替换为拒答文案
                         if settings.verify_answer_enabled:
                             verify_result = state["verdict"]
-                            replacement = (
-                                REFUSAL_ANSWER if not verify_result.verified else None
-                            )
+                            replacement = None
                             if not verify_result.verified:
-                                state["intent"] = "unverified"
-                                # 内部核验意见可能包含尚未证实的数字。对用户只解释未发布原因。
-                                verify_result = VerifyResult(False, "部分结论未能通过原文核验，请缩小问题范围后再试。")
-                                state["answer"] = REFUSAL_ANSWER
                                 state["refused"] = True
+                                if verify_result.reason == NO_EVIDENCE:
+                                    state["intent"] = "insufficient_evidence"
+                                    replacement = NOT_FOUND_ANSWER
+                                    verify_result = VerifyResult(False, "")
+                                else:
+                                    state["intent"] = "unverified"
+                                    replacement = REFUSAL_ANSWER
+                                    # 内部核验意见可能包含尚未证实的数字。对用户只解释未发布原因。
+                                    verify_result = VerifyResult(False, "部分结论未能通过原文核验，请缩小问题范围后再试。")
+                                state["answer"] = replacement
                             yield {
                                 "event": "verify_result",
                                 "data": _build_verify_payload(
@@ -555,7 +550,7 @@ class ChatService:
                         query_embedding=query_embedding,
                         answer=state["answer"],
                         citations=citations_payload,
-                        permission_scope=permissions,
+                        permission_scope=cache_scope,
                     )
 
                 yield {
@@ -584,16 +579,33 @@ class ChatService:
                     },
                 }
 
+    async def _cache_scope(
+        self, session: AsyncSession, permissions: list[str]
+    ) -> list[str]:
+        """缓存的适用范围。
+
+        策略不同答案可能不同，并排对比时不能互相借用。文档新增、换版、删除或改权限后，
+        数量或更新时间随之变化，旧答案自然失效，由 Worker 进程入库的也不例外。
+        """
+        count, changed = (
+            await session.execute(
+                select(func.count(), func.max(Document.updated_at)).where(
+                    Document.library_id == base_id.get()
+                )
+            )
+        ).one()
+        return [*permissions, f"mode={strategy.get()}", f"docs={count}@{changed}"]
+
     async def _try_cache_lookup(
-        self, question: str, permissions: list[str]
+        self, question: str, permissions: list[str], scope: list[str]
     ) -> tuple[CachedAnswer | None, list[float] | None]:
-        """查询语义缓存。
+        """查询答案缓存。向量只用来找候选，是否同一问题由 same_question 决定。
 
         返回 (命中项, query_embedding)：
         - 关掉缓存或 embedding 失败时全部返回 (None, None)，主链路兜底
         - 未命中时返回 (None, embedding)，外层在 save 阶段可以直接复用
         """
-        # 相对年份跨年会改变含义；语义缓存还可能把它与另一个明确年份的问法混用。
+        # 相对年份跨年会改变含义。
         if not settings.semantic_cache_enabled or has_relative_year(question):
             return None, None
         try:
@@ -602,13 +614,13 @@ class ChatService:
             logger.exception("semantic cache: embedding failed, skip lookup")
             return None, None
         try:
-            cached = await get_semantic_cache().lookup(embedding, permissions)
+            cached = await get_semantic_cache().lookup(embedding, scope)
         except Exception:
             logger.exception("semantic cache unavailable")
             return None, None
         # 文档可能已经删除、重建、编辑或改了权限。仅复用仍可见且原文未变的引用。
         if cached:
-            if not _cache_question_matches(question, cached.cached_question):
+            if not same_question(question, cached.cached_question):
                 return None, embedding
             quotes = {
                 _safe_uuid(c.get("chunk_id")): c.get("quote") for c in cached.citations

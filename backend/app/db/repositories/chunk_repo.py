@@ -52,6 +52,14 @@ class ChunkStats:
     max_length: int
 
 
+# 审核后拆出的失效说法与原切片序号相同，排在它后面。加上 id，翻页时才不会重复或遗漏
+_IN_ORDER = (
+    DocumentChunk.chunk_index,
+    DocumentChunk.created_at,
+    DocumentChunk.id,
+)
+
+
 def _published():
     """保守隔离整个混合切片，禁止未发布的原文通过其他有效关系进入生成上下文。"""
     facts = (
@@ -92,7 +100,7 @@ class DocumentChunkRepository:
         stmt = (
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document_id)
-            .order_by(DocumentChunk.chunk_index.asc())
+            .order_by(*_IN_ORDER)
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
@@ -106,7 +114,7 @@ class DocumentChunkRepository:
         items_stmt = (
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document_id)
-            .order_by(DocumentChunk.chunk_index.asc())
+            .order_by(*_IN_ORDER)
             .offset(offset)
             .limit(page_size)
         )

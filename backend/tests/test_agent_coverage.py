@@ -205,6 +205,22 @@ def test_unavailable_data_is_not_a_positive_answer():
     assert render(gap, gap) == REFUSAL_ANSWER
     assert render(rule) != REFUSAL_ANSWER
     assert render(gap, rule) != REFUSAL_ANSWER
+    for text in (
+        "提供的资料中没有提及公司是否设有托儿所",
+        "现有文档未明确规定托育补贴",
+    ):
+        assert render(text) == REFUSAL_ANSWER
+    assert render("申请材料未提供发票的，不予报销") != REFUSAL_ANSWER
+    # 与其他结论并列时保留说明，但不把看过的片段全列为出处
+    draft = Draft(
+        statements=[
+            Statement(text="托育假每年两天", sources=[1, 2]),
+            Statement(text="资料中没有提到托育补贴", sources=[1, 2, 3]),
+        ]
+    )
+    assert render_draft(draft, 3) == (
+        "托育假每年两天[1][2]。\n\n资料中没有提到托育补贴[1]。"
+    )
 
 
 @needs_db

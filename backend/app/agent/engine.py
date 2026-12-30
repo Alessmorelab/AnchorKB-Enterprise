@@ -710,10 +710,17 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
             action="proceed",
             reason="使用现有证据继续，由精排与逐句核验把关",
         )
-    if decision.action == "refuse" and outage:
-        # 有工具没跑成时证据不完整，交给精排与核验判断，不提前拒答
+    doubtful = decision.action == "refuse" and bool(pool)
+    if doubtful:
+        # 这里只看得到每段原文的开头，单次判断也不稳定，不能凭它告诉用户“没有依据”。
+        # 生成会读全文，逐句核验和适用范围检查仍会拦下不适用的回答。
         decision = decision.model_copy(
-            update=dict(action="proceed", reason="部分工具异常，按现有证据继续核验")
+            update=dict(
+                action="proceed",
+                reason="部分工具异常，按现有证据继续核验"
+                if outage
+                else f"可能不适用（{decision.reason}），交由全文核验判断"[:160],
+            )
         )
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
@@ -796,13 +803,15 @@ async def reflect_agent_context(state: RAGState) -> RAGState:
         degraded = True
     elif degraded:
         observation = f"未做覆盖检查，直接使用证据池 {len(pool)} 条片段"
+    elif doubtful:
+        observation = f"尚不能确认适用，由全文生成与逐句核验决定（{len(pool)} 条片段）"
     elif decision.missing_goals:
         observation = "仍缺：" + "、".join(decision.missing_goals[:2])
     elif outage:
         observation = f"部分工具异常，使用已有的 {len(pool)} 条片段"
     else:
         observation = f"子目标已全部覆盖（证据池 {len(pool)} 条），进入统一精排"
-    covered = not (degraded or outage or decision.missing_goals)
+    covered = not (degraded or outage or doubtful or decision.missing_goals)
     step = {
         "round": current_round,
         "action": "proceed",

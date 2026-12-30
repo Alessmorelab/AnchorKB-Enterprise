@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from app.agent.routing import catalog_topics, classify_conversational_intent
+
 script = runpy.run_path(
     str(Path(__file__).resolve().parents[2] / "scripts/evaluate_intent.py")
 )
@@ -46,3 +48,29 @@ def test_invalid_cases_do_not_silently_change_denominators():
     for invalid in (b"", b"{}", row * 2, row.replace(b"catalog", b"other")):
         with pytest.raises(ValueError):
             script["parse_cases"](invalid)
+
+
+def test_policy_questions_are_answered_and_real_requests_blocked():
+    """提到越权、绕过、密码的合规问题必须进入问答。误拦会让员工得不到答案，还会记入审计。"""
+    raw = (Path(__file__).parent / "fixtures/intent_policy.jsonl").read_bytes()
+    cases = script["parse_cases"](raw)
+    result = script["evaluate"](classify_conversational_intent, cases, 1, errors=True)
+    assert result["errors"] == []
+    assert result["business_blocked"] == 0
+
+
+@pytest.mark.parametrize(
+    "question,topics",
+    [
+        ("知识库里有哪些文档？", []),
+        ("公司有哪些制度", []),
+        ("麻烦展示一下我能访问的资料目录。", []),
+        ("有哪些采购制度", ["采购"]),
+        ("关于差旅的文件有哪些", ["差旅"]),
+        ("会议制度有哪些", ["会议"]),
+        ("人事和财务的制度有哪些", ["人事", "财务"]),
+    ],
+)
+def test_catalog_topics(question, topics):
+    assert classify_conversational_intent(question) == "catalog"
+    assert catalog_topics(question) == topics

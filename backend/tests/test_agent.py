@@ -199,8 +199,14 @@ async def test_outage_never_becomes_refusal(monkeypatch):
     )
     assert not out["agent_force_refuse"] and not out["agent_steps"][-1]["sufficient"]
     assert "[异常] wiki_lookup" in model.calls[-1][1][1].content
-    # 工具都正常时，仍然允许提前拒答
+    # 找到了相关原文时，只看摘要的反思器不能直接拒答，交给看全文的生成与核验
     out = await engine.reflect_agent_context(reflect_state(evidence_pool=pool))
+    step = out["agent_steps"][-1]
+    assert out["context_sufficient"] and not out["agent_force_refuse"]
+    assert step["action"] == "proceed" and not step["sufficient"]
+    assert "未覆盖" in step["reason"]
+    # 检索正常却一无所获，才能提前拒答
+    out = await engine.reflect_agent_context(reflect_state(evidence_pool={}))
     assert out["agent_force_refuse"]
 
 

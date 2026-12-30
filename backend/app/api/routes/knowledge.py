@@ -12,6 +12,7 @@ from app.db.models import KnowledgeFact as Fact
 from app.services.wiki import wiki_page, WikiPage
 from app.services.knowledge import visible, review
 from app.services.permission_service import compute_user_permission_tags
+from app.services.semantic_cache_service import invalidate_semantic_cache
 from app.core.scope import access
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -121,7 +122,7 @@ def select_count(stmt):
 
 @router.post("/facts/{fact_id}/review", operation_id="reviewFact")
 async def decide(fact_id: UUID, payload: Decision, session: DbSession, admin: Manager):
-    return await review(
+    result = await review(
         session,
         fact_id,
         payload.revision,
@@ -129,6 +130,8 @@ async def decide(fact_id: UUID, payload: Decision, session: DbSession, admin: Ma
         admin.username,
         compute_user_permission_tags(admin),
     )
+    await invalidate_semantic_cache()
+    return result
 
 
 @router.get("/wiki", operation_id="getWiki", response_model=WikiPage)
@@ -145,6 +148,8 @@ async def get_wiki(
 async def graph_summary(user: CurrentUser, session: DbSession):
     """全库只聚合授权边。节点点选后由 facts 分页加载单个邻域。"""
     from sqlalchemy import select, union_all
+
+    from app.services.community import is_value
 
     edges = (
         visible(compute_user_permission_tags(user))
@@ -170,7 +175,7 @@ async def graph_summary(user: CurrentUser, session: DbSession):
         )
     ).all()
     return {
-        "nodes": [[name, n] for name, n in nodes],
+        "nodes": [[name, n] for name, n in nodes if not is_value(name)],
         "relations": [[rel, n] for rel, n in relations],
         "total": sum(n for _, n in relations),
     }

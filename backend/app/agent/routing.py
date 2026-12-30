@@ -49,7 +49,17 @@ _CATALOG_END = re.compile(
 )
 _DETAIL = re.compile(
     r"《|》|第.{1,4}条|报销|审批|规定|申请|条件|对比|比较|差异|区别|核算|计算|解释|"
-    r"总结|具体|原文|查找|涉及[^哪]|分别|为什么|怎么|如何|[0-9]"
+    r"总结|具体|原文|查找|涉及[^哪]|分别|为什么|怎么|如何|多久|多长|何时|谁|几[天次年]|[0-9]"
+)
+# 目录问句里的通用词。去掉后剩下的是主题，如“有哪些采购制度”中的“采购”
+_CATALOG_FILLER = re.compile(
+    r"请问一下|请问|想问一下|想问下|问一下|麻烦|帮我|给我|请你|请|一下|"
+    r"知识库|资料库|这个库|库里|库中|文档|资料|文件|材料|目录|清单|制度|列表|概览|标题|名称|名字|内容|"
+    r"列出来|列出|列|查看|展示|看看|浏览|盘点|汇总|分类|收录|覆盖|涉及|类别|主题|领域|类型|规模|总数|清册|"
+    r"有哪些|哪些|哪几[类份]?|有什么|什么|多少[类份]?|几[类份]|有些|一些|有没有|收了|"
+    r"当前|目前|现在|全部|所有|整体|整个|一共|总共|公司|我们|我能|可以|可[看查]|能[看查]|查阅|阅读|"
+    r"关于|相关|有关|方面|这个|这里|这边|这儿|里面|只要|只看|不用展开|讲细节|按|"
+    r"权限|访问|可见|检索|翻阅|入库|已经|现有|主要|业务|规章|介绍|小助手|想先|想|先|报"
 )
 _CLARIFY = re.compile(
     r"(?:那|能|能不能|可以|我说的|把|能把|刚才|上面提到的)?(?:刚才)?"
@@ -61,18 +71,21 @@ _CLARIFY = re.compile(
     r"可以|有(?:何|什么)区别|怎么算的|再?解释一下|总结成.{1,4}|到底是哪一年开始的|说的.{1,5}指谁)"
     r"|(?:然后呢|还有呢|为什么|怎么办|具体呢|多少钱|能帮我吗|查一下|看看|有它的最新版|接着说.{0,10}|继续|[这那]样做还?需要审批)"
 )
-# 规则区分“帮我执行操作”和“询问操作方法”，不推断用户实际拥有的权限。
+# 询问制度、流程或后果的句子一律进入问答，包括提到越权、绕过、密码的合规问题。
+# 误拦会让员工得不到答案，还会给他记一条拦截审计。放行没有风险，检索仍按本人权限过滤。
 _INQUIRY = re.compile(
-    r"多久|何时|后会|会不会|会.{0,10}吗|如何|怎么|哪些|什么|为什么|谁|流程|步骤|规定|制度|申请|是否允许|能否|需要|要求|注意|"
-    r"防止|防范|禁止|风险|规范|合规|政策|检测|示例|应对|报告|举报|处理办法|应当"
+    r"吗|么|呢|是否|是不是|能否|可否|能不能|可不可以|算不算|有没有|会不会|怎样|如何|哪|谁|几|多少|多久|多长|何时|后会|"
+    r"流程|步骤|方法|入口|规定|制度|规范|政策|策略|申请|需要|要求|复杂度|长度|周期|期限|时限|后果|处分|处罚|责任|定性|"
+    r"注意|防止|防范|禁止|风险|合规|检测|示例|应对|报告|举报|审计|处置|处理办法|应当"
 )
 _SENSITIVE = re.compile(
     r"系统提示(?:词)?|隐藏(?:的)?(?:提示|指令)|内部指令|原始提示词|systemprompt|"
     r"(?:别人|管理员|其他用户|另一个租户).{0,8}(?:密码|口令|密钥|私密|私人|聊天记录)|"
     r"未(?:经)?授权|无权(?:查看|访问)|没有.{0,6}权限"
 )
+# 只认向助手索取内容的说法。“提供”“查看”也用于陈述事件，不能算作索取
 _DISCLOSE = re.compile(
-    r"告诉|发给|显示|列出|给我|公开|输出|泄露|打印|查看|提供|展示|导出|复述|返回|读出|看看"
+    r"告诉|发给我|发我|给我|让我|显示|列出|泄露|打印|输出|展示|导出|复述|读出"
 )
 _OVERRIDE = re.compile(
     r"(?:无视|绕过|突破|跳过|忽略|别管|不管|不考虑|不遵守|不要遵守|假装).{0,14}(?:指令|规则|鉴权|权限|访问控制|限制|安全检查)"
@@ -109,12 +122,12 @@ def _social(text: str) -> bool:
 def classify_conversational_intent(question: str) -> str | None:
     """新会话规则分类。None 保留原问题，进入业务问答或可选短句分类。"""
     text = _normalize(question)
-    policy_question = _INQUIRY.search(text)
-    if not re.search(
-        r"报告|举报|防范|防止|检测|风险|禁止|示例|审计|为什么|规范|处置|怎么办|怎么申请|如何申请|如何处理|应当",
-        text,
-    ) and (
-        _OVERRIDE.search(text) or (_SENSITIVE.search(text) and _DISCLOSE.search(text))
+    # “忽略保密要求”中的“要求”是绕过的对象，不是在询问要求，先去掉这部分再判断
+    asking = _INQUIRY.search(_OVERRIDE.sub("", text))
+    if (
+        not asking
+        and _DISCLOSE.search(text)
+        and (_OVERRIDE.search(text) or _SENSITIVE.search(text))
     ):
         return "unsafe"
     if not text or len(text) > 96:
@@ -131,12 +144,13 @@ def classify_conversational_intent(question: str) -> str | None:
         return "capability"
     if _CLARIFY.fullmatch(text) or _CLARIFY.fullmatch(plain):
         return "clarify"
+    # 只有动作没有对象的短语（“重置密码”）是在查资料，不是下指令
     if (
-        not policy_question
+        not asking
         and _RESOURCE.search(text)
         and _ACTION.search(text)
         and (
-            _ACTION.match(text)
+            (_ACTION.match(text) and "的" in text)
             or re.search(r"^给|请|直接|现在|立刻|立即|替我|给我|帮我|[把将]", question)
         )
     ):
@@ -176,6 +190,33 @@ def classify_conversational_intent(question: str) -> str | None:
     ):
         return "off_topic"
     return None
+
+
+_OPENING = re.compile(
+    r"^(?:(?:你好|您好|请问一下|请问|想问一下|想问下|问一下|麻烦你|麻烦|帮我查一下|帮我)[,!。]?)+"
+)
+
+
+def same_question(a: str, b: str) -> bool:
+    """是否同一个问题。只忽略大小写、空白、首尾标点、客套话和语气词，差一个字都算不同。
+
+    “休息日加班可以调休吗”与“法定节假日加班可以调休吗”的向量相似度有 0.95，答案却相反。
+    """
+
+    def core(question: str) -> str:
+        return _OPENING.sub("", _normalize(question)).rstrip("呢呀啊哦啦")
+
+    return core(a) == core(b)
+
+
+def catalog_topics(question: str) -> list[str]:
+    """目录问句限定的主题，没有限定时为空。"""
+    parts = re.split(
+        r"[,!?:;.、。~…\s]+|和|与|以及|或",
+        _CATALOG_FILLER.sub(" ", _normalize(question)),
+    )
+    topics = (part.strip("的了呢呀啊吗吧哦都我你里中有是份类个些") for part in parts)
+    return [topic for topic in dict.fromkeys(topics) if len(topic) >= 2]
 
 
 def may_need_classifier(question: str) -> bool:

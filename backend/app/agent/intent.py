@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.routing import (
+    catalog_topics,
     classify_conversational_intent,
     may_need_classifier,
     requires_planning,
@@ -118,6 +119,14 @@ def _categorize_doc(name: str) -> str:
     return "通用文档"
 
 
+_TOPIC_ALIASES = {"人事": "人力", "hr": "人力", "技术": "研发", "销售": "商务"}
+
+
+def _about(topic: str, category: str, name: str) -> bool:
+    text = (category + name).casefold()
+    return topic in text or _TOPIC_ALIASES.get(topic, topic) in category
+
+
 def _title(name: str) -> str:
     """去掉扩展名和编号前缀，便于放进问句。"""
     return re.sub(r"^\d+[-_.、]\s*", "", re.sub(r"\.[A-Za-z]{2,8}$", "", name))
@@ -154,7 +163,7 @@ def _sample_questions(names: list[str]) -> str:
     if len(titles) > 1:
         questions.append(f"《{titles[1]}》里有哪些关键数字和适用条件？")
     if len(titles) > 2:
-        questions.append(f"《{titles[0]}》和《{titles[2]}》有哪些相互关联的要求？")
+        questions.append(f"《{titles[2]}》适用于哪些情况？")
     return "\n".join(f"{i}. *{q}*" for i, q in enumerate(questions, 1))
 
 
@@ -229,13 +238,35 @@ async def try_handle_conversational_intent(
     if intent == "catalog":
         if not total:
             return IntentReply(intent, "当前知识库里还没有你可以查阅的就绪文档。")
+        topics = catalog_topics(question)
+        chosen = {
+            category: matched
+            for category, items in groups.items()
+            if (
+                matched := [
+                    item
+                    for item in items
+                    if any(_about(topic, category, item[1]) for topic in topics)
+                ]
+            )
+        }
         lines = [f"「{lib_name}」中，你当前可以查阅 **{total} 份文档**。", ""]
+        shown = 6
+        if chosen:
+            groups, shown = chosen, 20
+            count = sum(len(items) for items in chosen.values())
+            lines[0] += f"与{'、'.join(topics)}有关的有 **{count} 份**。"
+        elif topics:
+            lines[0] += (
+                "没有标题与你说的主题直接对应的文档，下面是全部资料。"
+                "你也可以直接问具体内容，我会在正文里查找。"
+            )
         for category, items in groups.items():
-            displayed.extend(items[:6])
-            names = "、".join(name for _, name in items[:6])
+            displayed.extend(items[:shown])
+            names = "、".join(name for _, name in items[:shown])
             lines.append(f"- **{category}（{len(items)} 份）** {names}")
-        if len(displayed) < total:
-            lines.append("\n每类最多展示 6 份，完整列表可以在文档页查看。")
+        if len(displayed) < sum(len(items) for items in groups.values()):
+            lines.append(f"\n每类最多展示 {shown} 份，完整列表可以在文档页查看。")
         answer = "\n".join(lines)
     else:
         answer = _capability_answer(question, lib_name)

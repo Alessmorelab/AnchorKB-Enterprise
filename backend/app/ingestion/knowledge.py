@@ -25,6 +25,15 @@ class Extraction(BaseModel):
     facts: list[Claim] = Field(max_length=12)
 
 
+# 文件头字段和没有表头的列号只描述文件本身，不是事实。每份制度都有自己的编号和生效日期，
+# 当成事实会让两份无关的文件互相“冲突”
+_NOT_SUBJECT = re.compile(
+    r"(?:文档|文件|制度|课件)?(?:编号|文号|版本号?|密级)|(?:生效|发布|施行|实施|修订|签发)日期|"
+    r"归口部门|责任部门|编制部门|编制|签发人|负责人|联系人|(?:证券|股票)代码|适用(?:范围|对象|产品)|"
+    r"第?\s*\d+\s*列|列\s*\d+"
+)
+
+
 # 离线模式支持自然语言和显式的「主体 | 关系 | 客体」三元组。
 _PREDICATES = {
     "负责人是": "负责人",
@@ -152,12 +161,17 @@ async def extract(content: str, filename: str) -> tuple[str, list[Claim]]:
                 if c.subject in content
                 and c.target in content
                 and c.subject != c.target
+                and not _NOT_SUBJECT.fullmatch(c.subject.strip())
             ]
             if claims:
                 return "llm", claims
         except Exception:
             logger.warning("知识抽取不可用，改用规则", exc_info=True)
-    claims = list(rules(content, filename))[:12]
+    claims = [
+        c
+        for c in rules(content, filename)
+        if not _NOT_SUBJECT.fullmatch(c.subject.strip())
+    ][:12]
     if not claims:
         title = Path(filename).stem[:96] or "文档"
         excerpt = content.strip("# \n") or content
