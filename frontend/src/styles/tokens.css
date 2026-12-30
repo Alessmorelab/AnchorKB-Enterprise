@@ -1,0 +1,117 @@
+/*
+ * 视觉约定：海图
+ * - 水面（白与浅蓝）是界面和回答，陆地（沙色）是原文。凡是原文都放在沙色底上，用宋体
+ * - anchor（洋红）只表示“引用”：编号、锚线、图谱路径。真实海图也用洋红标注助航信息
+ * - ink（墨色）是正文和主要按钮，accent（航道蓝）是链接、选中与焦点
+ * - ok / warn / red 只表示状态，始终配文字
+ */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --obs-bg: #f1f6f9;
+  --obs-surface: #ffffff;
+  --obs-surface-2: #e9f1f6;
+  --obs-surface-hover: rgba(10, 60, 90, 0.07);
+  --obs-shoal: #d2e3ec;
+  --obs-border: #d8e3ea;
+  --obs-border-strong: #a9bdc9;
+  --obs-text: #0a1f2c;
+  --obs-text-strong: #0a1f2c;
+  --obs-muted: #4a6272;
+  --obs-faint: #748a98;
+  --obs-primary: #0a1f2c;
+  --obs-on-primary: #ffffff;
+  --obs-accent: #0b678f;
+  --obs-accent-fill: #0b678f;
+  --obs-accent-soft: #d9ebf4;
+  --obs-on-accent: #ffffff;
+  --obs-anchor: #b0146f;
+  --obs-anchor-line: #d3288c;
+  --obs-anchor-soft: #fbe3f0;
+  --obs-anchor-ink: #8a0c56;
+  --obs-sand: #faf0d2;
+  /* 整页的原文用更浅的纸色，小块引用才用沙色 */
+  --obs-paper: #fcf8ea;
+  --obs-sand-mark: #f0dc9c;
+  --obs-sand-ink: #43360d;
+  --obs-ok: #12704a;
+  --obs-ok-soft: #dcf2e6;
+  --obs-warn: #8a5400;
+  --obs-warn-soft: #fbebd1;
+  --obs-red: #b4232f;
+  --obs-red-soft: #fbe4e5;
+  --obs-lift: 0 1px 2px rgba(10, 45, 70, 0.05), 0 12px 36px rgba(10, 45, 70, 0.1);
+  --obs-glass: rgba(255, 255, 255, 0.82);
+  /* 海图：由深到浅，再到陆地 */
+  --chart-deep: #f8fbfd;
+  --chart-1: #eaf3f8;
+  --chart-2: #dbeaf2;
+  --chart-3: #c8dfeb;
+  --chart-land: #faf0d2;
+  --chart-line: #b4cedb;
+  --chart-coast: #c5a95c;
+  /* 文件类型图标上的小字 */
+  --obs-file-doc: #1f62b8;
+  --obs-file-xls: #14713a;
+  --obs-file-ppt: #a63f12;
+  --obs-file-pdf: #b4232f;
+  --obs-file-web: #5b43c4;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --obs-bg: #06121a;
+  --obs-surface: #0d1e28;
+  --obs-surface-2: #132a37;
+  --obs-surface-hover: rgba(150, 205, 230, 0.1);
+  --obs-shoal: #1b3847;
+  --obs-border: #1c3442;
+  --obs-border-strong: #3a5a6d;
+  --obs-text: #e6f0f5;
+  --obs-text-strong: #f4f9fc;
+  --obs-muted: #96adbb;
+  --obs-faint: #6d8594;
+  --obs-primary: #e6f0f5;
+  --obs-on-primary: #06121a;
+  --obs-accent: #6cc6ea;
+  --obs-accent-fill: #6cc6ea;
+  --obs-accent-soft: #103446;
+  --obs-on-accent: #06121a;
+  --obs-anchor: #ff7ac0;
+  --obs-anchor-line: #ff7ac0;
+  --obs-anchor-soft: #3d1431;
+  --obs-anchor-ink: #ffa9d6;
+  --obs-sand: #2d2711;
+  --obs-paper: #1f1c10;
+  --obs-sand-mark: #5e5024;
+  --obs-sand-ink: #f0e0a6;
+  --obs-ok: #52c98f;
+  --obs-ok-soft: #0f2f22;
+  --obs-warn: #e9aa4b;
+  --obs-warn-soft: #35270d;
+  --obs-red: #ff8585;
+  --obs-red-soft: #3b1719;
+  --obs-lift: 0 0 0 1px rgba(140, 200, 230, 0.09), 0 16px 44px rgba(0, 0, 0, 0.5);
+  --obs-glass: rgba(13, 30, 40, 0.82);
+  --chart-deep: #071722;
+  --chart-1: #0a202d;
+  --chart-2: #0e2a3a;
+  --chart-3: #133749;
+  --chart-land: #3b3317;
+  --chart-line: #1f4357;
+  --chart-coast: #97843f;
+  --obs-file-doc: #86b8f8;
+  --obs-file-xls: #74d196;
+  --obs-file-ppt: #f3a877;
+  --obs-file-pdf: #ff9a9a;
+  --obs-file-web: #b9adff;
+}
+
+:root {
+  --obs-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  /* 原文的声音。没有好看的宋体时退回黑体，不用低分辨率下发虚的中易宋体 */
+  --obs-serif: 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', var(--obs-sans);
+  --obs-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+}

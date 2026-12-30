@@ -9,7 +9,6 @@ import type {
   VerifyResultRead,
 } from '@/client/types.gen'
 
-export const REFUSAL_ANSWER = '抱歉，知识库中没有找到与该问题相关的可靠依据。'
 export const CITATION_HASH_PREFIX = '#cite-'
 
 export type AssistantStatus = 'streaming' | 'done' | 'stopped' | 'error'
@@ -122,7 +121,7 @@ export function fromServerMessage(m: MessageRead): UiMessage {
     traceId: m.trace_id ?? null,
     traceUrl: m.trace_url ?? null,
     cacheHit: Boolean(m.cache_hit),
-    refused: m.role === 'assistant' && m.content === REFUSAL_ANSWER,
+    refused: Boolean(m.refused),
     status: 'done',
     saved: true,
     feedback: m.feedback ?? null,
@@ -140,7 +139,7 @@ export function linkifyCitations(content: string, maxIndex: number, messageId: s
   return content.replace(/\[(\d+)\]/g, (raw, num: string) => {
     const n = Number(num)
     if (n < 1 || n > maxIndex) return raw
-    return `[[${n}]](${CITATION_HASH_PREFIX}${messageId}-${n})`
+    return `[${n}](${CITATION_HASH_PREFIX}${messageId}-${n})`
   })
 }
 
@@ -157,6 +156,6 @@ export function suggestQuestions(documentNames: string[]): string[] {
   const questions: string[] = []
   if (first) questions.push(`《${first}》主要规定了什么？`)
   if (second) questions.push(`《${second}》里有哪些关键数字和适用条件？`)
-  if (first && third) questions.push(`《${first}》和《${third}》有哪些相互关联的要求？`)
+  if (third) questions.push(`《${third}》适用于哪些情况？`)
   return questions
 }

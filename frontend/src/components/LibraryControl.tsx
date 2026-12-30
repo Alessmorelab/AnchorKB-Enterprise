@@ -1,39 +1,41 @@
 import { useState } from 'react'
-import { App, Button, Drawer, Input, Popconfirm, Select, Space, Tooltip } from 'antd'
-import { SettingOutlined } from '@ant-design/icons'
+import { App, Button, Drawer, Dropdown, Input, Popconfirm, Select, Space } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, currentId, roles, switchLibrary, useLibraries } from '@/api/workspace'
+import { ChevronIcon } from '@/components/icons'
 import { useAuthStore } from '@/stores/authStore'
 
+/** 当前知识库的名称，点开可切换或管理。 */
 export function LibraryControl() {
   const { current, manages, query } = useLibraries()
   const admin = useAuthStore((s) => Boolean(s.user?.isAdmin))
   const [open, setOpen] = useState(false)
+  const libraries = (query.data ?? []).filter((k) => !k.archived)
+  const canManage = manages || admin
 
   return (
-    <div className="obs-library">
-      <div className="obs-library-row">
-        <Select
-          aria-label="切换知识库"
-          variant="filled"
-          value={current?.id}
-          placeholder="选择知识库"
-          options={query.data
-            ?.filter((k) => !k.archived)
-            .map((k) => ({ value: k.id, label: k.name }))}
-          onChange={switchLibrary}
-        />
-        {(manages || admin) && (
-          <Tooltip title="管理知识库">
-            <Button
-              type="text"
-              aria-label="管理知识库"
-              icon={<SettingOutlined />}
-              onClick={() => setOpen(true)}
-            />
-          </Tooltip>
-        )}
-      </div>
+    <>
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          selectedKeys: [String(currentId)],
+          items: [
+            ...libraries.map((k) => ({ key: String(k.id), label: k.name })),
+            ...(canManage
+              ? [{ type: 'divider' as const }, { key: 'manage', label: '成员、叫法与新建' }]
+              : []),
+          ],
+          onClick: ({ key }) => {
+            if (key === 'manage') setOpen(true)
+            else if (Number(key) !== currentId) switchLibrary(Number(key))
+          },
+        }}
+      >
+        <button type="button" className="obs-library" aria-label={`知识库：${current?.name}，切换`}>
+          <span>{current?.name}</span>
+          <ChevronIcon size={16} />
+        </button>
+      </Dropdown>
       <Drawer
         size={520}
         title={`管理“${current?.name ?? ''}”`}
@@ -43,7 +45,7 @@ export function LibraryControl() {
       >
         <LibrarySettings admin={admin} manages={manages} />
       </Drawer>
-    </div>
+    </>
   )
 }
 

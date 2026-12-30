@@ -25,6 +25,7 @@ import {
   useUsers,
 } from '@/api/users'
 import { useRoles } from '@/api/roles'
+import { Person } from '@/components/Person'
 import { useAuthStore } from '@/stores/authStore'
 import { formatTime } from '@/utils/format'
 
@@ -65,11 +66,20 @@ export function UsersPage() {
   const deleteMutation = useDeleteUserMutation()
 
   const roleOptions =
-    roles?.map((r: RoleRead) => ({ label: r.name, value: r.id })) ?? []
+    roles?.map((r: RoleRead) => ({
+      label: r.description ? `${r.description}（${r.name}）` : r.name,
+      value: r.id,
+    })) ?? []
 
   const columns = [
-    { title: '用户名', dataIndex: 'username', key: 'username' },
-    { title: '姓名', dataIndex: 'display_name', key: 'display_name' },
+    {
+      title: '用户',
+      dataIndex: 'display_name',
+      key: 'display_name',
+      render: (name: string, record: UserRead) => (
+        <Person name={name || record.username} username={record.username} />
+      ),
+    },
     {
       title: '状态',
       dataIndex: 'status',
@@ -90,7 +100,13 @@ export function UsersPage() {
         rs.length === 0 ? (
           <span className="obs-sec-note">无</span>
         ) : (
-          rs.map((r) => r.name).join('、')
+          <span className="obs-tags">
+            {rs.map((r) => (
+              <span key={r.id} title={r.name}>
+                {r.description || r.name}
+              </span>
+            ))}
+          </span>
         ),
     },
     {

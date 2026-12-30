@@ -5,7 +5,6 @@ import {
   DeleteOutlined,
   EditOutlined,
   EllipsisOutlined,
-  FormOutlined,
   SearchOutlined,
 } from '@ant-design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -19,8 +18,6 @@ interface ConversationSidebarProps {
   onSelect: (id: string) => void
   /** 当前会话被删时回调，让 ChatPage 重置当前 id 并清空 pending */
   onDeleted: (deletedId: string) => void
-  onCreateNew: () => void
-  isCreating?: boolean
   /** 仅窄屏显示：历史对话全屏打开时用它返回 */
   onClose: () => void
 }
@@ -29,8 +26,6 @@ export function ConversationSidebar({
   currentId,
   onSelect,
   onDeleted,
-  onCreateNew,
-  isCreating,
   onClose,
 }: ConversationSidebarProps) {
   const queryClient = useQueryClient()
@@ -95,14 +90,6 @@ export function ConversationSidebar({
           maxLength={100}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-        />
-        <Button
-          type="text"
-          icon={<FormOutlined />}
-          aria-label="新建对话"
-          title="新建对话"
-          onClick={onCreateNew}
-          loading={isCreating}
         />
         <Button
           type="text"

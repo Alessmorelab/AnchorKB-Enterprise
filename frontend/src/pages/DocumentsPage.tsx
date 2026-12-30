@@ -14,28 +14,24 @@ import {
   message,
 } from 'antd'
 import type { TableProps, UploadProps, UploadFile } from 'antd'
-import { InboxOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons'
+import { InboxOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { deleteDocument, listDocuments, retryDocument, uploadDocument } from '@/client/sdk.gen'
 import type { DocumentRead } from '@/client/types.gen'
+import { shortTitle } from '@/chart/soundings'
 import { DocStatus } from '@/components/DocStatus'
+import { DocumentPeek } from '@/components/DocumentPeek'
+import { FileGlyph } from '@/components/FileGlyph'
 import { PermissionTagsField } from '@/components/PermissionTagsField'
-import { StatRow } from '@/components/StatRow'
 import { ACCEPTED, SUPPORTED_LABEL } from '@/utils/documentFile'
 import { isTerminalStatus } from '@/utils/documentStatus'
-import { formatSize } from '@/utils/format'
+import { formatSize, formatTime } from '@/utils/format'
+import { useFileDrop } from '@/utils/useFileDrop'
 import { api, useLibraries } from '@/api/workspace'
 
 type StatusFilter = DocumentRead['status'] | 'all'
 
-const STATUS_OPTIONS: { label: string; value: StatusFilter }[] = [
-  { label: '全部状态', value: 'all' },
-  { label: '上传中', value: 'uploading' },
-  { label: '解析中', value: 'parsing' },
-  { label: '索引中', value: 'indexing' },
-  { label: '可检索', value: 'ready' },
-  { label: '处理失败', value: 'failed' },
-]
+const PROCESSING = ['uploading', 'parsing', 'indexing'] as const
 
 // 与后端 DocumentService._DELETABLE_STATUSES 同步
 const DELETABLE_STATUSES: ReadonlySet<DocumentRead['status']> = new Set([
@@ -57,24 +53,6 @@ const FORMAT_OPTIONS: { value: FormatFilter; label: string }[] = [
   { value: 'html', label: '网页' },
 ]
 
-const FILE_TYPES: Record<string, string> = {
-  pdf: 'PDF',
-  docx: 'Word',
-  xlsx: 'Excel',
-  csv: 'CSV',
-  pptx: 'PPT',
-  txt: '纯文本',
-  md: 'Markdown',
-  markdown: 'Markdown',
-  html: '网页',
-  htm: '网页',
-}
-
-function fileType(name: string): string {
-  const ext = name.split('.').pop()?.toLowerCase() ?? ''
-  return FILE_TYPES[ext] ?? ext.toUpperCase()
-}
-
 const MAX_FILES = 20
 
 interface UploadFormValues {
@@ -90,9 +68,15 @@ export function DocumentsPage() {
   const [searchText, setSearchText] = useState('')
   const [keyword, setKeyword] = useState('')
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [dropped, setDropped] = useState<File[]>([])
+  const [peek, setPeek] = useState<string | null>(null)
   const [urlImportOpen, setUrlImportOpen] = useState(false)
   const queryClient = useQueryClient()
   const { edits: isAdmin, manages } = useLibraries()
+  const dragging = useFileDrop(isAdmin && !uploadOpen, (files) => {
+    setDropped(files.slice(0, MAX_FILES))
+    setUploadOpen(true)
+  })
 
   // 停止输入后再查询，并回到第一页
   useEffect(() => {
@@ -200,49 +184,47 @@ export function DocumentsPage() {
 
   const columns: TableProps<DocumentRead>['columns'] = [
     {
-      title: '文档名',
+      title: '名称',
       dataIndex: 'name',
-      width: 260,
       ellipsis: true,
-      render: (name: string, record) => <Link to={`/documents/${record.id}`}>{name}</Link>,
+      render: (name: string, record) => (
+        <div className="obs-doc-name">
+          <FileGlyph name={name} />
+          <div>
+            <Link to={`/documents/${record.id}`} title={name} viewTransition>
+              {shortTitle(name, 80)}
+            </Link>
+            <small>
+              {formatSize(record.size)}
+              {(record.version ?? 1) > 1 && `，版本 ${record.version}`}
+            </small>
+          </div>
+        </div>
+      ),
     },
+    // 普通员工只看得到处理好、有权限的文档，这两列没有信息量
+    ...(isAdmin
+      ? [
+          {
+            title: '谁能看到',
+            dataIndex: 'permission_tags',
+            width: 190,
+            render: (tags: string[]) =>
+              tags.length === 0 ? <span className="obs-sec-note">全员</span> : tags.join('、'),
+          },
+          {
+            title: '状态',
+            dataIndex: 'status',
+            width: 110,
+            render: (status: DocumentRead['status']) => <DocStatus status={status} />,
+          },
+        ]
+      : []),
     {
-      title: '类型',
-      dataIndex: 'name',
-      key: 'type',
-      width: 100,
-      render: fileType,
-    },
-    {
-      title: '大小',
-      dataIndex: 'size',
-      width: 90,
-      render: formatSize,
-    },
-    {
-      title: '谁能看到',
-      dataIndex: 'permission_tags',
-      width: 130,
-      render: (tags: string[]) =>
-        tags.length === 0 ? <span className="obs-sec-note">全员</span> : tags.join('、'),
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 110,
-      render: (status: DocumentRead['status']) => <DocStatus status={status} />,
-    },
-    {
-      title: '版本',
-      dataIndex: 'version',
-      width: 64,
-    },
-    {
-      title: '上传时间',
-      dataIndex: 'created_at',
-      width: 190,
-      render: (value: string) =>
-        new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }),
+      title: '更新时间',
+      dataIndex: 'updated_at',
+      width: 180,
+      render: (value: string) => <span className="obs-sec-note">{formatTime(value)}</span>,
     },
   ]
 
@@ -297,10 +279,19 @@ export function DocumentsPage() {
   }
 
   const counts = listQuery.data?.status_counts ?? {}
-  const readyCount = counts.ready ?? 0
-  const failedCount = counts.failed ?? 0
-  const totalCount = Object.values(counts).reduce((sum, n) => sum + n, 0)
-  const processingCount = totalCount - readyCount - failedCount
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
+  const statuses: { value: StatusFilter; label: string; count: number }[] = [
+    { value: 'all', label: '全部', count: total },
+    { value: 'ready', label: '可检索', count: counts.ready ?? 0 },
+    ...PROCESSING.map((value) => ({
+      value,
+      label: { uploading: '上传中', parsing: '解析中', indexing: '索引中' }[value],
+      count: counts[value] ?? 0,
+    })),
+    { value: 'failed', label: '处理失败', count: counts.failed ?? 0 },
+  ]
+  // 全部文档都是同一个状态时，不需要筛选
+  const shownStatuses = statuses.filter((s) => s.count > 0 || s.value === statusFilter)
 
   return (
     <div>
@@ -308,43 +299,27 @@ export function DocumentsPage() {
         <div className="obs-page-title">
           <h1>文档</h1>
           <span>
-            {isAdmin ? '更新文档时，旧版本在新版本就绪前仍可检索。' : '你有权查看的文档。'}
+            {isAdmin
+              ? '把文件拖到页面任意位置即可上传。更新时，旧版本在新版本就绪前仍可检索。'
+              : '你有权查看的资料。点一行可以快速浏览内容。'}
           </span>
         </div>
-        <Space wrap>
-          {isAdmin ? (
-            <>
-              <Button
-                type="primary"
-                icon={<UploadOutlined />}
-                onClick={() => setUploadOpen(true)}
-                loading={uploadMutation.isPending}
-              >
-                上传文档
-              </Button>
-              <Button onClick={() => setUrlImportOpen(true)} loading={importUrlMutation.isPending}>
-                从网址导入
-              </Button>
-            </>
-          ) : null}
-          <Button
-            type="text"
-            aria-label="刷新"
-            icon={<ReloadOutlined />}
-            onClick={() => listQuery.refetch()}
-            loading={listQuery.isFetching}
-          />
-        </Space>
+        {isAdmin && (
+          <Space wrap>
+            <Button onClick={() => setUrlImportOpen(true)} loading={importUrlMutation.isPending}>
+              从网址导入
+            </Button>
+            <Button
+              type="primary"
+              icon={<UploadOutlined />}
+              onClick={() => setUploadOpen(true)}
+              loading={uploadMutation.isPending}
+            >
+              上传文档
+            </Button>
+          </Space>
+        )}
       </div>
-
-      <StatRow
-        items={[
-          { label: '全部文档', value: totalCount },
-          { label: '可检索', value: readyCount },
-          { label: '处理中', value: processingCount },
-          { label: '处理失败', value: failedCount, tone: failedCount > 0 ? 'bad' : undefined },
-        ]}
-      />
 
       <div className="obs-toolbar">
         <Input
@@ -355,7 +330,7 @@ export function DocumentsPage() {
           maxLength={200}
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
-          style={{ width: 240 }}
+          style={{ width: 260 }}
         />
         <Select<FormatFilter>
           aria-label="按类型筛选"
@@ -365,18 +340,26 @@ export function DocumentsPage() {
             setPage(1)
           }}
           options={FORMAT_OPTIONS}
-          style={{ width: 130 }}
+          style={{ width: 128 }}
         />
-        <Select<StatusFilter>
-          aria-label="按状态筛选"
-          value={statusFilter}
-          onChange={(v) => {
-            setStatusFilter(v)
-            setPage(1)
-          }}
-          options={STATUS_OPTIONS}
-          style={{ width: 130 }}
-        />
+        {shownStatuses.length > 2 && (
+          <div className="obs-filters" role="group" aria-label="按状态筛选">
+            {shownStatuses.map((s) => (
+              <button
+                key={s.value}
+                type="button"
+                className={`obs-pill ${statusFilter === s.value ? 'active' : ''}`}
+                aria-pressed={statusFilter === s.value}
+                onClick={() => {
+                  setStatusFilter(s.value)
+                  setPage(1)
+                }}
+              >
+                {s.label} {s.count}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <Table<DocumentRead>
@@ -384,7 +367,14 @@ export function DocumentsPage() {
         loading={listQuery.isLoading}
         columns={columns}
         dataSource={listQuery.data?.items ?? []}
-        scroll={{ x: 'max-content' }}
+        rowClassName={(record) => `obs-doc-row ${record.id === peek ? 'current' : ''}`}
+        onRow={(record) => ({
+          onClick: (e) => {
+            // 链接、按钮和弹出的确认框自己处理点击
+            if (!(e.target as HTMLElement).closest('a, button, .ant-popover')) setPeek(record.id)
+          },
+        })}
+        scroll={{ x: 820 }}
         pagination={{
           current: page,
           pageSize,
@@ -402,7 +392,11 @@ export function DocumentsPage() {
         <>
           <UploadModal
             open={uploadOpen}
-            onClose={() => setUploadOpen(false)}
+            initial={dropped}
+            onClose={() => {
+              setUploadOpen(false)
+              setDropped([])
+            }}
             onUpload={uploadAll}
           />
           <ImportUrlModal
@@ -413,6 +407,17 @@ export function DocumentsPage() {
           />
         </>
       ) : null}
+      <DocumentPeek docs={listQuery.data?.items ?? []} id={peek} onChange={setPeek} />
+      {dragging && (
+        <div className="obs-drop">
+          <div>
+            <strong>松手上传</strong>
+            <span>
+              {SUPPORTED_LABEL}，一次最多 {MAX_FILES} 份
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -480,14 +485,28 @@ function ImportUrlModal({
 
 function UploadModal({
   open,
+  initial,
   onClose,
   onUpload,
 }: {
   open: boolean
+  /** 拖到页面上的文件 */
+  initial: File[]
   onClose: () => void
   onUpload: (files: File[], tags: string[]) => Promise<void>
 }) {
   const [form] = Form.useForm<UploadFormValues>()
+  useEffect(() => {
+    if (!open || initial.length === 0) return
+    form.setFieldsValue({
+      files: initial.map((file, i) => ({
+        uid: `drop-${i}`,
+        name: file.name,
+        size: file.size,
+        originFileObj: file as UploadFile['originFileObj'],
+      })),
+    })
+  }, [open, initial, form])
 
   const uploadProps: UploadProps = {
     multiple: true,

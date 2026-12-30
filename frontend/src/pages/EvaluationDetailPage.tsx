@@ -145,7 +145,7 @@ export function EvaluationDetailPage() {
         <Alert
           type="error"
           showIcon
-          message="评测执行失败"
+          title="评测执行失败"
           description={run.error_message ?? '未知错误'}
           style={{ marginBottom: 16 }}
         />
@@ -278,7 +278,7 @@ function ItemDetailDrawer({
             )}
             {agentSteps && agentSteps.length > 0 && <AgentStepsPanel steps={agentSteps} />}
             {queryRoute && <QueryRoutePanel queryRoute={queryRoute} />}
-            <div className="obs-msg-meta" style={{ marginBottom: 12 }}>
+            <div className="obs-reply-meta" style={{ margin: '10px 0 14px' }}>
               {item.actual_refused && <span className="warn">已拒答</span>}
               {verifyResult && (
                 <span className={verifyResult.verified ? 'ok' : 'warn'}>

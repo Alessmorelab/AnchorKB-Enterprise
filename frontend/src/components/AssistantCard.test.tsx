@@ -1,9 +1,16 @@
-import { cleanup, render as renderPlain, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render as renderPlain,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from 'antd'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as sdk from '@/client/sdk.gen'
 import type { CitationRead } from '@/client/types.gen'
+import { useAnchors } from '@/chat/anchors'
 import type { UiMessage } from '@/chat/messages'
 import { AssistantCard } from './AssistantCard'
 
@@ -14,7 +21,10 @@ const message: UiMessage = {
   citations: [{ ordinal: 1, document_name: 'a.md' } as CitationRead],
   status: 'streaming',
 }
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  useAnchors.getState().reset()
+})
 
 function render(ui: React.ReactElement) {
   const client = new QueryClient()
@@ -29,26 +39,30 @@ function render(ui: React.ReactElement) {
 
 it('草稿有明确标识，正式回答没有', () => {
   const view = render(
-    <AssistantCard message={{ ...message, draft: '草稿内容[1]' }} onPickCitation={vi.fn()} />,
+    <AssistantCard message={{ ...message, draft: '草稿内容[1]' }} />,
   )
   expect(screen.getByRole('status').textContent).toContain('正在逐句核验')
   view.rerender(
     <AssistantCard
       message={{ ...message, content: '正式内容[1]', status: 'done' }}
-      onPickCitation={vi.fn()}
     />,
   )
   expect(screen.queryByRole('status')).toBeNull()
   expect(screen.queryByText(/草稿内容/)).toBeNull()
 })
 
-it('点击引用打开对应证据', () => {
-  const onPick = vi.fn()
+it('点击引用后固定到对应的出处，悬停只是临时查看', () => {
+  const onOpen = vi.fn()
   render(
-    <AssistantCard message={{ ...message, content: '内容[1]' }} onPickCitation={onPick} />,
+    <AssistantCard message={{ ...message, content: '内容[1]' }} onOpenSources={onOpen} />,
   )
-  screen.getByText('[1]').click()
-  expect(onPick).toHaveBeenCalledWith(message.citations[0], message.citations)
+  screen.getByRole('button', { name: '引用 1' }).click()
+  expect(onOpen).toHaveBeenCalledOnce()
+  expect(useAnchors.getState().pinned).toMatchObject({ messageId: 'm', ordinal: 1 })
+  fireEvent.mouseEnter(screen.getByText('内容'))
+  expect(useAnchors.getState().hover?.ordinals).toEqual([1])
+  fireEvent.mouseLeave(screen.getByText('内容'))
+  expect(useAnchors.getState().hover).toBeNull()
 })
 
 it('停止或出错后可以重新提问', () => {
@@ -56,7 +70,6 @@ it('停止或出错后可以重新提问', () => {
   const view = render(
     <AssistantCard
       message={{ ...message, status: 'stopped' }}
-      onPickCitation={vi.fn()}
       onRetry={onRetry}
     />,
   )
@@ -66,7 +79,6 @@ it('停止或出错后可以重新提问', () => {
   view.rerender(
     <AssistantCard
       message={{ ...message, content: 'x', status: 'done' }}
-      onPickCitation={vi.fn()}
       onRetry={onRetry}
     />,
   )
@@ -78,7 +90,6 @@ it('工具失败的步骤标为未成功', () => {
   render(
     <AssistantCard
       message={{ ...message, agentSteps: [{ ...step, new_chunks: 0 } as never] }}
-      onPickCitation={vi.fn()}
     />,
   )
   expect(screen.getAllByText(/混合检索 · 未成功/).length).toBeGreaterThan(0)
@@ -91,7 +102,6 @@ it('“有帮助”可以撤回，提交失败时恢复原状', async () => {
     <AssistantCard
       conversationId="c"
       message={{ ...message, content: 'x', status: 'done', saved: true }}
-      onPickCitation={vi.fn()}
     />,
   )
   const up = screen.getByRole('button', { name: '有帮助' }) as HTMLButtonElement
@@ -116,7 +126,6 @@ it('没有保存的回答不能评价', () => {
     <AssistantCard
       conversationId="c"
       message={{ ...message, content: 'x', status: 'done' }}
-      onPickCitation={vi.fn()}
     />,
   )
   expect(screen.queryByRole('button', { name: '有帮助' })).toBeNull()

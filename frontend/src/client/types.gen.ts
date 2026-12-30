@@ -672,6 +672,10 @@ export type DocumentChunkRead = {
      */
     content_excerpt: string;
     /**
+     * Content
+     */
+    content?: string | null;
+    /**
      * Char Count
      */
     char_count: number;
@@ -1637,9 +1641,31 @@ export type MessageRead = {
      */
     cache_hit?: boolean;
     /**
+     * Refused
+     */
+    refused?: boolean;
+    /**
      * Feedback
      */
     feedback?: 'up' | 'down' | null;
+};
+
+/**
+ * ModeUsage
+ */
+export type ModeUsage = {
+    /**
+     * Mode
+     */
+    mode: string;
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Latency
+     */
+    latency: number | null;
 };
 
 /**
@@ -1967,6 +1993,10 @@ export type UsageRead = {
      * Daily
      */
     daily: Array<DailyUsage>;
+    /**
+     * Modes
+     */
+    modes: Array<ModeUsage>;
     /**
      * Users
      */
@@ -4330,6 +4360,12 @@ export type ListDocumentChunksData = {
          * Page Size
          */
         page_size?: number;
+        /**
+         * Full
+         *
+         * 返回片段全文，而不只是开头
+         */
+        full?: boolean;
     };
     url: '/api/documents/{document_id}/chunks';
 };
