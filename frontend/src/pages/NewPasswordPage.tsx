@@ -1,6 +1,6 @@
 import { Button } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
-import { BrandMark } from '@/components/BrandMark'
+import { Gate } from '@/components/Gate'
 import { PasswordForm } from '@/components/PasswordForm'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -15,20 +15,16 @@ export function NewPasswordPage() {
   }
 
   return (
-    <div className="obs-login">
-      <BrandMark size={56} />
-      <h1>设置你的密码</h1>
-      <p className="obs-login-sample" style={{ marginBottom: 32 }}>
+    <Gate title="设置你的密码">
+      <p className="obs-gate-note" style={{ margin: '-14px 0 26px' }}>
         现在的密码由管理员设置。换成只有你知道的密码后即可开始使用。
       </p>
-      <div className="obs-login-form">
-        <PasswordForm onDone={finish} submitText="保存并继续" />
-        <p className="obs-login-foot">
-          <Button type="link" onClick={logout}>
-            换个账号登录
-          </Button>
-        </p>
-      </div>
-    </div>
+      <PasswordForm onDone={finish} submitText="保存并继续" />
+      <p className="obs-gate-note">
+        <Button type="link" style={{ padding: 0 }} onClick={logout}>
+          换个账号登录
+        </Button>
+      </p>
+    </Gate>
   )
 }

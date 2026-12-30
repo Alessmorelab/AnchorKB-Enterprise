@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { DownOutlined, RightOutlined } from '@ant-design/icons'
 import type { AgentStep } from '@/client/types.gen'
+import { ChevronIcon } from '@/components/icons'
 
 type Tone = 'ok' | 'warn' | 'bad' | ''
 
@@ -27,7 +27,7 @@ function describe(step: AgentStep): { label: string; tone: Tone } {
 function describeAction(step: AgentStep): { label: string; tone: Tone } {
   switch (step.action) {
     case 'plan':
-      return { label: '任务规划', tone: '' }
+      return { label: '拆解问题', tone: '' }
     case 'calculate':
       return { label: '计算', tone: '' }
     case 'tool_call':
@@ -66,41 +66,40 @@ interface AgentStepsPanelProps {
   isStreaming?: boolean
 }
 
+/** 处理过程画成一条航线，每一步是一个航点。进行中显示最新一步，完成后收成一行。 */
 export function AgentStepsPanel({ steps, isStreaming = false }: AgentStepsPanelProps) {
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
+  const [open, setOpen] = useState(false)
 
   if (steps.length === 0) return null
   if (!isStreaming && steps.length === 1 && steps[0]?.action === 'initial') return null
 
-  const expanded = manualOpen ?? isStreaming
+  const latest = steps[steps.length - 1]!
   const toolCalls = steps.filter((s) => s.action === 'tool_call' || s.action === 'calculate').length
-  const totalMs = steps.reduce((acc, s) => acc + (s.duration_ms ?? 0), 0)
-  const latest = steps[steps.length - 1]
-  const summary = [
-    `${steps.length} 步`,
-    toolCalls > 0 && `${toolCalls} 次工具调用`,
-    totalMs > 0 && `${(totalMs / 1000).toFixed(1)}s`,
-  ]
-    .filter(Boolean)
-    .join('，')
+  const summary = isStreaming
+    ? [describe(latest).label, !HIDE_QUERY.has(latest.action) && latest.query]
+        .filter(Boolean)
+        .join('：')
+    : [`${steps.length} 步`, toolCalls > 0 && `${toolCalls} 次工具调用`].filter(Boolean).join('，')
 
   return (
-    <div className="obs-agent-box">
+    <div className={`obs-track ${isStreaming ? 'under-way' : ''}`}>
       <button
         type="button"
-        className="obs-agent-head"
-        aria-expanded={expanded}
-        onClick={() => setManualOpen(!expanded)}
+        className="obs-track-head"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
       >
-        {isStreaming && <span className="obs-agent-pulse" />}
-        <span>
-          {isStreaming && latest ? `处理中，已完成 ${steps.length} 步，最近一步：${describe(latest).label}` : `处理过程：${summary}`}
+        <span className="obs-track-line" aria-hidden="true">
+          {steps.map((step, i) => (
+            <i key={i} className={describe(step).tone} />
+          ))}
         </span>
-        {expanded ? <DownOutlined /> : <RightOutlined />}
+        <span className="obs-track-text">{summary}</span>
+        <ChevronIcon size={15} />
       </button>
 
-      {expanded && (
-        <ol className="obs-agent-timeline">
+      {open && (
+        <ol className="obs-track-steps">
           {steps.map((step, index) => {
             const { label, tone } = describe(step)
             const notes = [
@@ -111,33 +110,28 @@ export function AgentStepsPanel({ steps, isStreaming = false }: AgentStepsPanelP
               coverage(step),
             ].filter(Boolean)
             return (
-              <li
-                key={`${step.round}-${step.action}-${step.tool ?? 'x'}-${index}`}
-                className={`obs-agent-step ${tone}`}
-              >
-                <div className="obs-agent-step-head">
+              <li key={index} className={tone}>
+                <div className="obs-track-step">
                   <span>
                     <strong>{label}</strong>
                     {notes.length > 0 && `，${notes.join('，')}`}
                   </span>
-                  {step.duration_ms && step.duration_ms >= 50 ? (
-                    <span className="obs-agent-step-meta">
-                      {(step.duration_ms / 1000).toFixed(1)}s
-                    </span>
-                  ) : null}
+                  {step.duration_ms != null && step.duration_ms >= 50 && (
+                    <small>{(step.duration_ms / 1000).toFixed(1)} 秒</small>
+                  )}
                 </div>
-                {step.query && !HIDE_QUERY.has(step.action) && (
-                  <div className="obs-agent-query">{step.query}</div>
-                )}
+                {step.query && !HIDE_QUERY.has(step.action) && <p>{step.query}</p>}
                 {step.sub_goals && step.sub_goals.length > 0 && (
-                  <ol className="obs-agent-goals">
+                  <ul>
                     {step.sub_goals.map((goal) => (
                       <li key={goal}>{goal}</li>
                     ))}
-                  </ol>
+                  </ul>
                 )}
-                {(step.thought || step.reason) && <div>{readable(step.thought || step.reason || '')}</div>}
-                {step.observation && <div className="obs-agent-obs">{readable(step.observation)}</div>}
+                {(step.thought || step.reason) && (
+                  <div>{readable(step.thought || step.reason || '')}</div>
+                )}
+                {step.observation && <p>{readable(step.observation)}</p>}
               </li>
             )
           })}

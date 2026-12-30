@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatStreamEvent } from '@/api/chatStream'
 import {
   applyChatEvent,
+  fromServerMessage,
   linkifyCitations,
   mergeMessages,
   stopMessage,
@@ -59,6 +60,17 @@ describe('applyChatEvent', () => {
   })
 })
 
+it('刷新历史后仍标明未作答，不依赖拒答文案', () => {
+  const message = {
+    id: 'a',
+    role: 'assistant' as const,
+    content: '在你当前可以查阅的资料中，我没有找到足够依据。',
+    created_at: '2026-12-30T00:00:00Z',
+  }
+  expect(fromServerMessage({ ...message, refused: true }).refused).toBe(true)
+  expect(fromServerMessage(message).refused).toBe(false)
+})
+
 it('历史刷新后不重复显示本地消息', () => {
   const saved = { ...base, id: 'saved', status: 'done' as const }
   const ids = mergeMessages([saved], [{ ...saved }, { ...base, id: 'local-2' }]).map((m) => m.id)
@@ -66,7 +78,7 @@ it('历史刷新后不重复显示本地消息', () => {
 })
 
 it('只为存在的引用生成链接', () => {
-  expect(linkifyCitations('甲[1]乙[3]丙[0]', 2, 'm')).toBe('甲[[1]](#cite-m-1)乙[3]丙[0]')
+  expect(linkifyCitations('甲[1]乙[3]丙[0]', 2, 'm')).toBe('甲[1](#cite-m-1)乙[3]丙[0]')
   expect(linkifyCitations('甲[1]', 0, 'm')).toBe('甲[1]')
 })
 

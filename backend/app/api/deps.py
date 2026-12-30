@@ -9,10 +9,12 @@
 """
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.schemas.chat import ChatRequest
 from app.core.config import settings
 from app.core.exceptions import PasswordChangeRequiredError, PermissionDeniedError
 from app.core.rate_limiter import get_rate_limiter, spend_daily_question
@@ -82,8 +84,32 @@ async def enforce_rate_limit(
 async def enforce_question_quota(
     user: Annotated[User, Depends(get_current_user)],
     _: Annotated[None, Depends(enforce_rate_limit)],
-) -> None:
-    await spend_daily_question(user.id)
+    session: Annotated[AsyncSession, Depends(get_session)],
+    conversation_id: UUID,
+    payload: ChatRequest,
+) -> str:
+    """保留每分钟限流。仅可能进入模型或检索的请求扣每日额度，超限仍返回 HTTP 429。"""
+    from app.agent.routing import classify_conversational_intent
+    from app.db.repositories.conversation_repo import ConversationRepository
+    from app.services.permission_service import compute_user_permission_tags
+    from app.workflows.nodes.load_context import load_context
+
+    label = classify_conversational_intent(payload.question)
+    if label == "clarify":
+        repo = ConversationRepository(session)
+        if await repo.get(conversation_id, user_id=user.id):
+            history = await load_context(
+                {
+                    "conversation_id": conversation_id,
+                    "permissions": compute_user_permission_tags(user),
+                },
+                session,
+            )
+            if history["chat_history"]:
+                label = None
+    if label is None:
+        await spend_daily_question(user.id)
+    return label or "business"
 
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
@@ -108,4 +134,4 @@ Editor = Annotated[User, Depends(get_editor)]
 Manager = Annotated[User, Depends(get_manager)]
 CurrentAdmin = Annotated[User, Depends(get_current_admin)]
 RateLimited = Annotated[None, Depends(enforce_rate_limit)]
-QuestionQuota = Annotated[None, Depends(enforce_question_quota)]
+QuestionQuota = Annotated[str, Depends(enforce_question_quota)]

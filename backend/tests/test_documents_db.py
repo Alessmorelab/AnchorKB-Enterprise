@@ -20,7 +20,7 @@ from app.db.repositories.chunk_repo import DocumentChunkRepository
 from app.ingestion import pipeline, recovery
 from app.ingestion.local import LocalEmbeddings
 from app.ingestion.splitter import content_hash
-from app.services import document_service, knowledge
+from app.services import document_service, knowledge, outdated
 from app.services.document_service import DocumentService
 from tests.conftest import REDIS_URL, needs_db, needs_redis
 
@@ -128,6 +128,126 @@ async def test_edit_conflicting_with_other_document_needs_review(db):
 
 @needs_db
 @pytest.mark.asyncio
+async def test_values_listed_in_one_document_do_not_hide_it(db):
+    """分情况列出的多个值不是新旧冲突。误判会隔离整段原文，让用户查不到。"""
+    terms = "保密期限最长为三十年。保密期限最长为二十年。保密期限最长为十年。"
+    law = await add_document(db, "a.md", contents=[terms])
+    other = await add_document(db, "b.md", contents=["云梯由甲组维护。"])
+    async with db() as session:
+        for doc in (law, other):
+            [chunk] = await chunks_of(db, doc)
+            facts = await facts_of(db, chunk.id)
+            assert facts and set(facts.values()) == {"active"}
+            repo = DocumentChunkRepository(session)
+            assert await repo.published_sources({chunk.id}, ["*"])
+    [chunk] = await chunks_of(db, law)
+    assert {t for _, t in await facts_of(db, chunk.id)} == {"三十年", "二十年", "十年"}
+
+    # 与其他文件不一致时仍须审核，采用后只替换其他文件的旧值
+    newer = await add_document(db, "c.md", contents=["云梯由乙组维护。云梯由丙组维护。"])
+    [chunk] = await chunks_of(db, newer)
+    assert set((await facts_of(db, chunk.id)).values()) == {"pending"}
+    for target in ("乙组", "丙组"):
+        async with db() as session:
+            fact = await session.scalar(
+                select(KnowledgeFact).where(
+                    KnowledgeFact.chunk_id == chunk.id, KnowledgeFact.target == target
+                )
+            )
+            await knowledge.review(
+                session, fact.id, fact.revision, "accept", "admin", ["*"]
+            )
+    assert set((await facts_of(db, chunk.id)).values()) == {"active"}
+    [old] = await chunks_of(db, other)
+    assert await facts_of(db, old.id) == {("云梯", "甲组"): "archived"}
+
+
+TEAMS = """## 维护团队
+潮汐网关由云杉团队维护。订单中心由青松团队维护。机房在三楼。"""
+
+
+async def decide(sessions, doc, target, action):
+    async with sessions() as session:
+        fact = await session.scalar(
+            select(KnowledgeFact)
+            .join(DocumentChunk)
+            .where(DocumentChunk.document_id == doc.id, KnowledgeFact.target == target)
+        )
+        return await knowledge.review(
+            session, fact.id, fact.revision, action, "admin", ["*"]
+        )
+
+
+async def readable(sessions, doc):
+    """问答能用到的原文。"""
+    async with sessions() as session:
+        ids = {c.id for c in await chunks_of(sessions, doc)}
+        found = await DocumentChunkRepository(session).published_sources(ids, ["*"])
+        return sorted(content for content, _, _ in found.values())
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_accepting_a_change_only_hides_the_replaced_sentence(db):
+    old = await add_document(db, "a.md", contents=[TEAMS])
+    new = await add_document(db, "b.md", contents=["潮汐网关由鲲鹏团队维护。"])
+    result = await decide(db, new, "鲲鹏团队", "accept")
+    assert result == {"state": "active", "revision": 2}
+
+    rest = "## 维护团队\n订单中心由青松团队维护。机房在三楼。"
+    assert await readable(db, old) == [rest]
+    kept, held = await chunks_of(db, old)
+    assert (kept.content, held.content) == (
+        rest,
+        "## 维护团队\n潮汐网关由云杉团队维护。",
+    )
+    assert kept.chunk_hash == content_hash(rest) != held.chunk_hash
+    assert await facts_of(db, kept.id) == {("订单中心", "青松团队"): "active"}
+    assert await facts_of(db, held.id) == {("潮汐网关", "云杉团队"): "archived"}
+    async with db() as session:
+        repo = DocumentChunkRepository(session)
+        # 保留的内容按新正文重新生成了向量
+        query = LocalEmbeddings().embed_query(rest)
+        [(hit, distance), *_] = await repo.vector_search(query, 3)
+        assert hit.id == kept.id and distance == pytest.approx(0, abs=1e-6)
+
+    # 恢复旧说法后，两段都能查到，这次轮到新说法被隔离
+    await decide(db, old, "云杉团队", "restore")
+    assert await readable(db, old) == sorted([rest, held.content])
+    assert await readable(db, new) == []
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_rejecting_a_change_keeps_the_rest_of_the_new_document(db):
+    await add_document(db, "a.md", contents=["潮汐网关由云杉团队维护。"])
+    text = "潮汐网关由鲲鹏团队维护。值班电话改为 8100。"
+    new = await add_document(db, "b.md", contents=[text])
+    assert await readable(db, new) == []
+    await decide(db, new, "鲲鹏团队", "reject")
+    assert await readable(db, new) == ["值班电话改为 8100。"]
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_whole_passage_stays_hidden_when_it_cannot_be_split(db, monkeypatch):
+    old = await add_document(db, "a.md", contents=[TEAMS])
+    new = await add_document(db, "b.md", contents=["潮汐网关由鲲鹏团队维护。"])
+
+    class Down:
+        async def aembed_documents(self, _):
+            raise RuntimeError("向量服务不可用")
+
+    monkeypatch.setattr(outdated.embedder, "get_embeddings", Down)
+    # 审核照常生效，只是没有缩小隔离范围
+    assert (await decide(db, new, "鲲鹏团队", "accept"))["state"] == "active"
+    assert await readable(db, old) == []
+    [chunk] = await chunks_of(db, old)
+    assert chunk.content == TEAMS
+
+
+@needs_db
+@pytest.mark.asyncio
 async def test_edit_rejected_when_empty_pending_or_changed(db, monkeypatch):
     doc = await add_document(db, contents=["原文"])
     [chunk] = await chunks_of(db, doc)
@@ -179,6 +299,34 @@ async def test_delete_chunk_and_cached_quote_check(db):
     assert await facts_of(db, first.id) == {}
     async with db() as session:
         assert not await DocumentChunkRepository(session).quotes_current(quotes, ["*"])
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_chunk_list_returns_full_text_only_on_request(db):
+    from types import SimpleNamespace
+
+    from app.api.routes.documents import list_document_chunks
+    from app.core.exceptions import NotFoundError
+
+    text = "第一条 " + "规定内容。" * 40
+    doc = await add_document(db, contents=[text], permission_tags=["hr"])
+
+    def member(*tags):
+        role = SimpleNamespace(name="staff", permission_tags=list(tags))
+        return SimpleNamespace(roles=[role])
+
+    async def read(user, full):
+        async with db() as session:
+            return await list_document_chunks(doc.id, user, session, 1, 20, full)
+
+    [brief] = (await read(member("hr"), False)).items
+    assert brief.content is None and len(brief.content_excerpt) < len(text)
+    [whole] = (await read(member("hr"), True)).items
+    assert whole.content == text
+    # 没有标签的人不能借全文参数绕过权限
+    with pytest.raises(NotFoundError):
+        await read(member("sales"), True)
 
 
 # ---------- 任务回收 ----------

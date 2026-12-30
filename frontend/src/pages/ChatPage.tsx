@@ -1,134 +1,248 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Input, Select, Space, Spin, Switch, message as antdMessage } from 'antd'
-import { ArrowUpOutlined, DownOutlined, HistoryOutlined, PauseOutlined, PlusOutlined } from '@ant-design/icons'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Input, Select, Spin, Switch, Tooltip } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createConversation, getConversation, getQuota, listDocuments } from '@/client/sdk.gen'
-import type { CitationRead } from '@/client/types.gen'
-import { streamChat } from '@/api/chatStream'
+import { useQuery } from '@tanstack/react-query'
+import { useLocation } from 'react-router-dom'
+import { quotaKey } from '@/api/queryKeys'
 import { currentId, modes, useLibraries } from '@/api/workspace'
-import { conversationsQueryKey, quotaKey } from '@/api/queryKeys'
-import { useAuthStore } from '@/stores/authStore'
-import {
-  applyChatEvent,
-  failMessage,
-  fromServerMessage,
-  mergeMessages,
-  stopMessage,
-  suggestQuestions,
-  type UiMessage,
-} from '@/chat/messages'
+import { SeaChart } from '@/chart/SeaChart'
+import { useAnchors } from '@/chat/anchors'
+import { suggestQuestions } from '@/chat/messages'
+import { useChatSession } from '@/chat/useChatSession'
 import { useStickToBottom } from '@/chat/useStickToBottom'
+import { getQuota, listDocuments } from '@/client/sdk.gen'
 import { AssistantCard } from '@/components/AssistantCard'
+import { AnchorLines } from '@/components/chat/AnchorLines'
+import { SourceMargin } from '@/components/chat/SourceMargin'
 import { ConversationSidebar } from '@/components/ConversationSidebar'
-import { EvidenceWorkspacePane } from '@/components/EvidenceWorkspacePane'
+import { ArrowIcon, ChevronIcon, PanelIcon, PlusIcon } from '@/components/icons'
+import { LibraryControl } from '@/components/LibraryControl'
+import { SearchButton } from '@/layouts/BasicLayout'
 
-const { TextArea } = Input
+const THREADS_KEY = 'rag.chat.threads'
+// “外部工具”是用量统计里的渠道，不是可选的检索策略
+const MODES = ['auto', 'hybrid', 'graph', 'agent', 'vector'].map((value) => ({
+  value,
+  label: modes[value],
+}))
+const NO_DOCS: never[] = []
+const OPEN_WATER = { x: 0.5, y: 0.42, rx: 0.34, ry: 0.4 }
 
-const STORAGE_KEY_PREFIX = 'rag.chat.conversation_id'
-const modeOptions = Object.entries(modes).map(([value, label]) => ({ value, label }))
-
-interface DualResult {
-  question: string
-  left: UiMessage
-  right: UiMessage
-}
-
-function nowMs(): number {
-  return performance.now()
-}
-
-function nextLocalId(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-}
-
+/** 带着问题或指定对话进来时重新开始；只是再点一次导航，则保留正在进行的回答。 */
 export function ChatPage() {
-  const queryClient = useQueryClient()
+  const { key, state } = useLocation()
+  const [session, setSession] = useState(key)
+  if (state && key !== session) setSession(key)
+  return <Chat key={session} />
+}
+
+function Chat() {
+  const chat = useChatSession()
+  const { messages, dual, isStreaming } = chat
   const { current } = useLibraries()
-  const userId = useAuthStore((s) => s.user?.id)
-  const storageKey = `${STORAGE_KEY_PREFIX}.${userId}.${currentId}`
 
-  const [mode, setMode] = useState('auto')
-  const [dualMode, setDualMode] = useState(false)
-  const [compareMode, setCompareMode] = useState('vector')
-  const [dualResult, setDualResult] = useState<DualResult | null>(null)
+  const [threads, setThreads] = useState(() => {
+    const saved = localStorage.getItem(THREADS_KEY)
+    return saved ? saved === '1' && window.innerWidth > 860 : window.innerWidth >= 1500
+  })
+  /** 宽度不够并排时，出处盖在正文上 */
+  const [sheet, setSheet] = useState(false)
+  const openSheet = useCallback(() => setSheet(true), [])
+  const toggleThreads = () => {
+    setThreads(!threads)
+    localStorage.setItem(THREADS_KEY, threads ? '0' : '1')
+  }
 
-  const navigate = useNavigate()
-  const from = useLocation().state as { question?: string; conversationId?: string } | null
-  /** 从首页带过来的问题，放进新对话并自动发送 */
-  const queued = from?.question
+  const root = useRef<HTMLDivElement>(null)
+  const input = useRef<TextAreaRef>(null)
+  const stream = useMemo(() => [messages, dual], [messages, dual])
+  const { ref: scroller, onScroll, atBottom, scrollToBottom } = useStickToBottom(stream)
 
-  const [conversationId, setConversationId] = useState<string | null>(() =>
-    queued ? null : (from?.conversationId ?? localStorage.getItem(storageKey)),
+  const answers = useMemo(
+    () => (dual ? [dual.left, dual.right] : messages).filter((m) => m.role === 'assistant'),
+    [dual, messages],
   )
-  const [draft, setDraft] = useState('')
-  const [pendingMessages, setPendingMessages] = useState<UiMessage[]>([])
-  const [isStreaming, setIsStreaming] = useState(false)
-  const [activeEvidence, setActiveEvidence] = useState<CitationRead | null>(null)
-  const [activeCitations, setActiveCitations] = useState<CitationRead[] | null>(null)
+  const messageId = useAnchors((s) => s.messageId)
+  const shown = answers.find((m) => m.id === messageId) ?? answers.at(-1)
+  const sources = shown && !shown.refused ? shown.citations : []
+  const working = shown?.status === 'streaming'
 
-  /** 只影响窄屏：历史对话和来源栏是否全屏打开 */
-  const [threadsOpen, setThreadsOpen] = useState(false)
-  const [sourcesOpen, setSourcesOpen] = useState(false)
+  // 回答内容变化后原来的位置已经不对，等鼠标再次移动时重新连线
+  useEffect(() => useAnchors.getState().setHover(null), [messages])
 
-  const abortRef = useRef<AbortController | null>(null)
-  const inputRef = useRef<TextAreaRef>(null)
+  // 翻看较早的回答时，右侧跟着换成那一条的出处
+  const follow = () => {
+    onScroll()
+    const el = scroller.current
+    if (!el || dual) return
+    const line = el.getBoundingClientRect().top + el.clientHeight * 0.45
+    const passed = [...el.querySelectorAll<HTMLElement>('[data-message]')].filter(
+      (node) => node.getBoundingClientRect().top < line,
+    )
+    const id = passed.at(-1)?.dataset.message
+    if (id) useAnchors.getState().setMessage(id)
+  }
 
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      const res = await createConversation({ body: { title: '新对话' } })
-      return res.data!
-    },
-    onSuccess: async (conversation) => {
-      localStorage.setItem(storageKey, conversation.id)
-      setConversationId(conversation.id)
-      setPendingMessages([])
-      setDualResult(null)
-      setActiveEvidence(null)
-      setActiveCitations(null)
-      queryClient.removeQueries({ queryKey: ['conversation'] })
-      await queryClient.invalidateQueries({ queryKey: conversationsQueryKey })
-    },
-  })
+  const ask = async (text: string, mode: string, against?: string) => {
+    setSheet(false)
+    // 两栏并排需要宽度，历史对话先让开
+    if (against && window.innerWidth < 1700) setThreads(false)
+    scrollToBottom()
+    return chat.send(text, mode, against)
+  }
 
-  useEffect(() => {
-    if (!conversationId && !createMutation.isPending) {
-      const timer = setTimeout(() => createMutation.mutate(), 0)
-      return () => clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId])
+  const newConversation = () => {
+    // 当前就是空对话时不必再建一个
+    if (chat.conversationId && chat.isEmpty) input.current?.focus()
+    else chat.create()
+    if (window.innerWidth <= 860) setThreads(false)
+  }
 
-  const historyQuery = useQuery({
-    queryKey: ['conversation', conversationId],
-    queryFn: async () => {
-      const res = await getConversation({ path: { conversation_id: conversationId! } })
-      return res.data!
-    },
-    enabled: Boolean(conversationId),
-  })
+  return (
+    <div className={`obs-chat ${threads ? 'with-threads' : ''}`} ref={root}>
+      <header className="obs-chat-bar">
+        <Tooltip title={threads ? '收起历史对话' : '历史对话'}>
+          <button
+            type="button"
+            className="obs-rail-tool"
+            aria-label="历史对话"
+            aria-expanded={threads}
+            onClick={toggleThreads}
+          >
+            <PanelIcon size={20} />
+          </button>
+        </Tooltip>
+        <LibraryControl />
+        <span className="obs-chat-gap" />
+        <SearchButton />
+        <Tooltip title="新建对话">
+          <button
+            type="button"
+            className="obs-rail-tool"
+            aria-label="新建对话"
+            disabled={chat.isCreating}
+            onClick={newConversation}
+          >
+            <PlusIcon size={20} />
+          </button>
+        </Tooltip>
+      </header>
 
-  const quotaQuery = useQuery({
-    queryKey: quotaKey,
-    queryFn: async () => (await getQuota()).data!,
-  })
-  const quota = quotaQuery.data
-  const remaining = quota?.daily_limit ? Math.max(0, quota.daily_limit - quota.used) : null
+      {threads && (
+        <aside className="obs-threads" aria-label="历史对话">
+          <ConversationSidebar
+            currentId={chat.conversationId}
+            onSelect={(id) => {
+              chat.select(id)
+              setSheet(false)
+              if (window.innerWidth <= 860) setThreads(false)
+            }}
+            onClose={() => setThreads(false)}
+            onDeleted={chat.removed}
+          />
+        </aside>
+      )}
 
-  const allMessages = useMemo<UiMessage[]>(() => {
-    const history = (historyQuery.data?.messages ?? []).map(fromServerMessage)
-    return mergeMessages(history, pendingMessages)
-  }, [historyQuery.data, pendingMessages])
+      <div className={`obs-reading ${dual ? 'dual' : ''}`}>
+        <div ref={scroller} onScroll={follow} className="obs-reading-scroll" data-reading>
+          {chat.isLoading && !dual && <Spin style={{ display: 'block', paddingTop: 80 }} />}
+          {!chat.isLoading && chat.isEmpty && (
+            <Welcome
+              library={current?.name}
+              disabled={!chat.conversationId || isStreaming}
+              onAsk={(q) => ask(q, 'auto')}
+            />
+          )}
+          {dual && (
+            <div className="obs-column">
+              <h2 className="obs-question">{dual.question}</h2>
+              <div className="obs-dual">
+                {[dual.left, dual.right].map((m) => (
+                  <div key={m.id}>
+                    <h3>{m.modeLabel}</h3>
+                    <AssistantCard
+                      conversationId={chat.conversationId}
+                      message={{ ...m, modeLabel: undefined }}
+                      onOpenSources={() => {
+                        useAnchors.getState().setMessage(m.id)
+                        openSheet()
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {!dual && messages.length > 0 && (
+            <div className="obs-column">
+              {messages.map((m, i) =>
+                m.role === 'user' ? (
+                  <h2 key={m.id} className="obs-question">
+                    {m.content}
+                  </h2>
+                ) : (
+                  <AssistantCard
+                    key={m.id}
+                    conversationId={chat.conversationId}
+                    message={m}
+                    onOpenSources={openSheet}
+                    onRetry={
+                      i === messages.length - 1 && messages[i - 1]?.role === 'user'
+                        ? () => ask(messages[i - 1]!.content, 'auto')
+                        : undefined
+                    }
+                  />
+                ),
+              )}
+            </div>
+          )}
+        </div>
+        <Composer
+          inputRef={input}
+          ready={Boolean(chat.conversationId)}
+          empty={chat.isEmpty}
+          isStreaming={isStreaming}
+          onAsk={ask}
+          onStop={chat.stop}
+          toBottom={atBottom ? undefined : scrollToBottom}
+        />
+      </div>
 
-  const latestAssistant = useMemo(
-    () => [...allMessages].reverse().find((m) => m.role === 'assistant'),
-    [allMessages],
+      {shown && (
+        <aside className={`obs-margin ${sheet ? 'open' : ''}`} aria-label="出处">
+          <SourceMargin
+            messageId={shown.id}
+            content={shown.content || shown.draft || ''}
+            citations={sources}
+            note={
+              working
+                ? '找到的原文会列在这里。'
+                : shown.refused
+                  ? '没有找到能支持回答的原文。'
+                  : '这条回答没有引用原文。'
+            }
+            onClose={() => {
+              setSheet(false)
+              useAnchors.getState().pin(null)
+            }}
+          />
+        </aside>
+      )}
+      {!dual && <AnchorLines root={root} />}
+    </div>
   )
+}
 
-  const panelCitations = activeCitations ?? latestAssistant?.citations ?? []
-
-  const suggestionsQuery = useQuery({
+function Welcome({
+  library,
+  disabled,
+  onAsk,
+}: {
+  library?: string
+  disabled: boolean
+  onAsk: (question: string) => void
+}) {
+  const { data } = useQuery({
     queryKey: ['chat-suggestions', currentId],
     queryFn: async () => {
       const res = await listDocuments({ query: { status: 'ready', page_size: 3 } })
@@ -136,426 +250,137 @@ export function ChatPage() {
     },
     staleTime: 5 * 60_000,
   })
+  return (
+    <>
+      <SeaChart points={NO_DOCS} calm={OPEN_WATER} className="obs-welcome-sea" />
+      <div className="obs-welcome">
+        <h1>想查什么？</h1>
+        <p>
+          回答只依据「{library ?? '当前知识库'}
+          」里你能看的资料，每句话都连着原文。资料里没有的，会直接说没有。
+        </p>
+        {(data ?? []).map((q) => (
+          <button key={q} type="button" disabled={disabled} onClick={() => onAsk(q)}>
+            {q}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
 
-  const streamContent = useMemo(() => [allMessages, dualResult], [allMessages, dualResult])
-  const { ref: scrollRef, onScroll, atBottom, scrollToBottom } = useStickToBottom(streamContent)
+function Composer({
+  inputRef,
+  ready,
+  empty,
+  isStreaming,
+  onAsk,
+  onStop,
+  toBottom,
+}: {
+  inputRef: React.Ref<TextAreaRef>
+  ready: boolean
+  /** 对话里还没有内容 */
+  empty: boolean
+  isStreaming: boolean
+  onAsk: (text: string, mode: string, against?: string) => Promise<boolean>
+  onStop: () => void
+  toBottom?: () => void
+}) {
+  const [draft, setDraft] = useState('')
+  const [mode, setMode] = useState('auto')
+  const [against, setAgainst] = useState<string>()
+  const { data: quota } = useQuery({
+    queryKey: quotaKey,
+    queryFn: async () => (await getQuota()).data!,
+  })
+  const left = quota?.daily_limit ? Math.max(0, quota.daily_limit - quota.used) : null
 
-  useEffect(() => () => abortRef.current?.abort(), [])
-
-  const updateLastPending = (change: (last: UiMessage) => UiMessage) =>
-    setPendingMessages((prev) => prev.map((m, i) => (i === prev.length - 1 ? change(m) : m)))
-
-  /** 断开连接后服务端会取消模型调用，不再继续计费。 */
-  const handleStop = () => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    setIsStreaming(false)
-    updateLastPending(stopMessage)
-    setDualResult((cur) =>
-      cur ? { ...cur, left: stopMessage(cur.left), right: stopMessage(cur.right) } : cur,
-    )
-    void queryClient.invalidateQueries({ queryKey: conversationsQueryKey })
-  }
-
-  const handleNewConversation = () => {
-    // 当前就是空对话时不必再建一个
-    if (conversationId && allMessages.length === 0 && !dualResult) {
-      inputRef.current?.focus()
-      return
-    }
-    abortRef.current?.abort()
-    createMutation.mutate()
-  }
-
-  const handleSelectConversation = (id: string) => {
-    if (id === conversationId) return
-    abortRef.current?.abort()
-    setPendingMessages([])
-    setDualResult(null)
-    setActiveEvidence(null)
-    setActiveCitations(null)
-    setIsStreaming(false)
-    localStorage.setItem(storageKey, id)
-    setConversationId(id)
-  }
-
-  const handleConversationDeleted = (deletedId: string) => {
-    if (deletedId !== conversationId) return
-    abortRef.current?.abort()
-    setPendingMessages([])
-    setDualResult(null)
-    setIsStreaming(false)
-    localStorage.removeItem(storageKey)
-    setConversationId(null)
-    queryClient.removeQueries({ queryKey: ['conversation', deletedId] })
-  }
-
-  const handleSend = async (overrideQuestion?: string) => {
-    const question = (overrideQuestion ?? draft).trim()
-    if (!question || !conversationId || isStreaming) return
-
+  const submit = () => {
+    if (!draft.trim() || !ready || isStreaming) return
+    void onAsk(draft, mode, against)
     setDraft('')
-    setActiveEvidence(null)
-    setActiveCitations(null)
-    setIsStreaming(true)
-    scrollToBottom()
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-
-    if (dualMode) {
-      const t0 = nowMs()
-      const leftInit: UiMessage = {
-        id: nextLocalId('dual-left'),
-        role: 'assistant',
-        content: '',
-        citations: [],
-        status: 'streaming',
-        modeLabel: modes[compareMode] || compareMode,
-      }
-      const rightInit: UiMessage = {
-        id: nextLocalId('dual-right'),
-        role: 'assistant',
-        content: '',
-        citations: [],
-        status: 'streaming',
-        modeLabel: modes[mode] || mode,
-      }
-      setDualResult({ question, left: leftInit, right: rightInit })
-      try {
-        const secondaryConv = (
-          await createConversation({ body: { title: `对比：${question.slice(0, 18)}` } })
-        ).data!
-        await Promise.all([
-          streamChat({
-            mode: compareMode,
-            conversationId: secondaryConv.id,
-            question,
-            signal: ctrl.signal,
-            onEvent: (ev) =>
-              setDualResult((cur) =>
-                cur ? { ...cur, left: applyChatEvent(cur.left, ev, nowMs() - t0) } : cur,
-              ),
-          }),
-          streamChat({
-            mode,
-            conversationId,
-            question,
-            signal: ctrl.signal,
-            onEvent: (ev) => {
-              if (ev.type === 'citations') setActiveCitations(ev.citations)
-              setDualResult((cur) =>
-                cur ? { ...cur, right: applyChatEvent(cur.right, ev, nowMs() - t0) } : cur,
-              )
-            },
-          }),
-        ])
-        await queryClient.invalidateQueries({ queryKey: conversationsQueryKey })
-        void queryClient.invalidateQueries({ queryKey: quotaKey })
-      } catch (err) {
-        if (ctrl.signal.aborted) return
-        const text = (err as Error).message || '双路对比请求失败'
-        const fail = (m: UiMessage) => (m.status === 'streaming' ? failMessage(m, text) : m)
-        setDualResult((cur) =>
-          cur ? { ...cur, left: fail(cur.left), right: fail(cur.right) } : cur,
-        )
-        antdMessage.error(text)
-      } finally {
-        if (abortRef.current === ctrl) {
-          setIsStreaming(false)
-          abortRef.current = null
-        }
-      }
-      return
-    }
-
-    setDualResult(null)
-    const t0 = nowMs()
-    const userMsg: UiMessage = {
-      id: nextLocalId('local-user'),
-      role: 'user',
-      content: question,
-      citations: [],
-      status: 'done',
-    }
-    const assistantMsg: UiMessage = {
-      id: nextLocalId('local-assistant'),
-      role: 'assistant',
-      content: '',
-      citations: [],
-      status: 'streaming',
-      modeLabel: modes[mode] || mode,
-    }
-    setPendingMessages((prev) => [...prev, userMsg, assistantMsg])
-
-    try {
-      await streamChat({
-        mode,
-        conversationId,
-        question,
-        signal: ctrl.signal,
-        onEvent: (event) => {
-          if (event.type === 'citations') setActiveCitations(event.citations)
-          if (event.type === 'start' && event.userMessageId) {
-            const savedId = event.userMessageId
-            setPendingMessages((prev) =>
-              prev.map((m) => (m.id === userMsg.id ? { ...m, id: savedId } : m)),
-            )
-          }
-          updateLastPending((last) => applyChatEvent(last, event, nowMs() - t0))
-        },
-      })
-      if (ctrl.signal.aborted) return
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
-        queryClient.invalidateQueries({ queryKey: conversationsQueryKey }),
-        queryClient.invalidateQueries({ queryKey: quotaKey }),
-      ])
-      if (abortRef.current === ctrl) setPendingMessages([])
-    } catch (err) {
-      if (ctrl.signal.aborted) return
-      const text = (err as Error).message || '问答请求失败'
-      updateLastPending((last) => failMessage(last, text, nowMs() - t0))
-    } finally {
-      if (abortRef.current === ctrl) {
-        setIsStreaming(false)
-        abortRef.current = null
-      }
-    }
   }
-
-  // 只在带来的问题对应的新对话建好后发送一次，刷新页面不会重发
-  const sentQueued = useRef(false)
-  useEffect(() => {
-    if (!queued || !conversationId || sentQueued.current) return
-    sentQueued.current = true
-    navigate('/chat', { replace: true, state: null })
-    void handleSend(queued)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queued, conversationId])
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      handleSend()
-    }
-  }
-
-  const openCitation = (c: CitationRead, all: CitationRead[]) => {
-    setActiveCitations(all)
-    setActiveEvidence(c)
-    setSourcesOpen(true)
-  }
-
-  const showSources = (all: CitationRead[]) => {
-    setActiveCitations(all)
-    setActiveEvidence(null)
-    setSourcesOpen(true)
-  }
-
-  const showWelcome = !dualResult && !historyQuery.isLoading && allMessages.length === 0
-  const sourcesVisible = panelCitations.length > 0 || activeEvidence != null
 
   return (
-    <div className="obs-chat">
-      <div className={`obs-chat-body ${sourcesVisible ? 'with-sources' : ''}`}>
-        <aside className={`obs-chat-threads ${threadsOpen ? 'open' : ''}`} aria-label="历史对话">
-          <ConversationSidebar
-            currentId={conversationId}
-            onSelect={(id) => {
-              setThreadsOpen(false)
-              handleSelectConversation(id)
-            }}
-            onClose={() => setThreadsOpen(false)}
-            onDeleted={handleConversationDeleted}
-            onCreateNew={() => {
-              setThreadsOpen(false)
-              handleNewConversation()
-            }}
-            isCreating={createMutation.isPending}
+    <div className="obs-composer">
+      {toBottom && (
+        <Button className="obs-to-bottom" size="small" onClick={toBottom}>
+          <ChevronIcon size={16} /> 回到最新
+        </Button>
+      )}
+      <div className="obs-composer-box">
+        <Input.TextArea
+          ref={inputRef}
+          autoFocus={window.innerWidth > 860}
+          variant="borderless"
+          aria-label="问题"
+          placeholder={`${empty ? '问点什么' : '接着问'}，Shift + Enter 换行`}
+          autoSize={{ minRows: 1, maxRows: 7 }}
+          maxLength={4000}
+          disabled={!ready}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              submit()
+            }
+          }}
+        />
+        <div className="obs-composer-row">
+          <Select
+            size="small"
+            variant="borderless"
+            aria-label="检索策略"
+            popupMatchSelectWidth={false}
+            disabled={isStreaming}
+            value={mode}
+            onChange={setMode}
+            options={MODES}
           />
-        </aside>
-
-        <section className="obs-chat-center">
-          <div ref={scrollRef} onScroll={onScroll} className="obs-chat-stream">
-            {historyQuery.isLoading && !dualResult && <Spin />}
-
-            {showWelcome && (
-              <div className="obs-chat-welcome">
-                <h1>想查什么？</h1>
-                <p>
-                  回答只依据「{current?.name ?? '当前知识库'}
-                  」里你有权查看的文档，每句话都标出处。找不到依据时会直接说明，不会猜。
-                </p>
-                {(suggestionsQuery.data ?? []).map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    className="obs-suggestion"
-                    disabled={isStreaming || !conversationId}
-                    onClick={() => handleSend(q)}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {dualResult && (
-              <div className="obs-chat-column wide">
-                <div className="obs-msg-user">{dualResult.question}</div>
-                <div className="obs-dual-grid">
-                  {[dualResult.left, dualResult.right].map((m) => (
-                    <div key={m.id} style={{ minWidth: 0 }}>
-                      <div className="obs-msg-label">{m.modeLabel}</div>
-                      <AssistantCard
-                        conversationId={conversationId}
-                        message={{ ...m, modeLabel: undefined }}
-                        onPickCitation={openCitation}
-                        onShowSources={showSources}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {!dualResult && allMessages.length > 0 && (
-              <div className="obs-chat-column">
-                {allMessages.map((msg, i) =>
-                  msg.role === 'user' ? (
-                    <div key={msg.id} className="obs-msg-user">
-                      {msg.content}
-                    </div>
-                  ) : (
-                    <AssistantCard
-                      key={msg.id}
-                      conversationId={conversationId}
-                      message={msg}
-                      onPickCitation={openCitation}
-                      onShowSources={showSources}
-                      onRetry={
-                        i === allMessages.length - 1 && allMessages[i - 1]?.role === 'user'
-                          ? () => handleSend(allMessages[i - 1]?.content)
-                          : undefined
-                      }
-                    />
-                  ),
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="obs-chat-composer">
-            {!atBottom && (
-              <Button
-                className="obs-to-bottom"
-                size="small"
-                icon={<DownOutlined />}
-                onClick={scrollToBottom}
-              >
-                回到底部
-              </Button>
-            )}
-            <div className="obs-composer-box">
-              <TextArea
-                ref={inputRef}
-                variant="borderless"
-                aria-label="问题"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="输入问题，Shift + Enter 换行"
-                autoSize={{ minRows: 1, maxRows: 7 }}
-                disabled={!conversationId}
-              />
-              <div className="obs-composer-row">
-                <div className="obs-composer-options">
-                  <Select
-                    size="small"
-                    variant="borderless"
-                    aria-label="检索策略"
-                    popupMatchSelectWidth={false}
-                    disabled={isStreaming}
-                    value={mode}
-                    onChange={setMode}
-                    options={modeOptions}
-                  />
-                  <label className="obs-only-wide">
-                    <Switch
-                      size="small"
-                      checked={dualMode}
-                      disabled={isStreaming}
-                      onChange={setDualMode}
-                    />
-                    {dualMode ? '对比' : '与另一种策略对比'}
-                  </label>
-                  {dualMode && (
-                    <Select
-                      size="small"
-                      variant="borderless"
-                      aria-label="对比的检索策略"
-                      popupMatchSelectWidth={false}
-                      disabled={isStreaming}
-                      value={compareMode}
-                      onChange={setCompareMode}
-                      options={modeOptions.filter((o) => o.value !== 'auto')}
-                    />
-                  )}
-                </div>
-                <Space>
-                  {remaining != null && remaining <= 10 && (
-                    <span className="obs-sec-note">
-                      {remaining > 0 ? `今天还可提问 ${remaining} 次` : '今天的次数已用完'}
-                    </span>
-                  )}
-                  <Button
-                    type="text"
-                    className="obs-only-narrow"
-                    icon={<HistoryOutlined />}
-                    aria-label="历史对话"
-                    onClick={() => setThreadsOpen(true)}
-                  />
-                  <Button
-                    type="text"
-                    className="obs-only-narrow"
-                    icon={<PlusOutlined />}
-                    aria-label="新建对话"
-                    loading={createMutation.isPending}
-                    onClick={handleNewConversation}
-                  />
-                  {isStreaming ? (
-                    <Button
-                      className="obs-round"
-                      icon={<PauseOutlined />}
-                      aria-label="停止"
-                      onClick={handleStop}
-                    />
-                  ) : (
-                    <Button
-                      type="primary"
-                      className="obs-round"
-                      aria-label="发送"
-                      icon={<ArrowUpOutlined />}
-                      onClick={() => handleSend()}
-                      disabled={!conversationId || !draft.trim()}
-                    />
-                  )}
-                </Space>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {sourcesVisible && (
-          <aside className={`obs-chat-right ${sourcesOpen ? 'open' : ''}`} aria-label="来源">
-            <EvidenceWorkspacePane
-              citations={panelCitations}
-              selected={activeEvidence}
-              onSelect={setActiveEvidence}
-              onClose={() => setSourcesOpen(false)}
+          <label className="obs-compare">
+            <Switch
+              size="small"
+              checked={against != null}
+              disabled={isStreaming}
+              onChange={(on) => setAgainst(on ? 'vector' : undefined)}
             />
-          </aside>
-        )}
+            对比
+          </label>
+          {against != null && (
+            <Select
+              size="small"
+              variant="borderless"
+              aria-label="对比的检索策略"
+              popupMatchSelectWidth={false}
+              disabled={isStreaming}
+              value={against}
+              onChange={setAgainst}
+              options={MODES.filter((o) => o.value !== 'auto')}
+            />
+          )}
+          <span className="obs-composer-note">
+            {left != null &&
+              left <= 10 &&
+              (left > 0 ? `今天还可提问 ${left} 次` : '今天的次数已用完')}
+          </span>
+          {isStreaming ? (
+            <button type="button" className="obs-send stop" aria-label="停止" onClick={onStop}>
+              <i />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="obs-send"
+              aria-label="发送"
+              disabled={!ready || !draft.trim()}
+              onClick={submit}
+            >
+              <ArrowIcon size={20} />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )

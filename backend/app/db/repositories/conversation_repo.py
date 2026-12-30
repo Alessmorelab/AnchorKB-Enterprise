@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.core.scope import base_id
-from app.db.models import Conversation, Message, MessageRole, Document, DocumentChunk
-from app.db.repositories.chunk_repo import _permission_where, _published
+from app.db.models import Conversation, Document, Message, MessageRole
+from app.db.repositories.chunk_repo import DocumentChunkRepository, _permission_where
 
 DEFAULT_CONVERSATION_TITLE = "新对话"
 
@@ -49,37 +49,86 @@ class ConversationRepository:
         )
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
+    async def _hidden_intent_messages(
+        self, rows: Sequence[Message], tags: list[str]
+    ) -> set[UUID]:
+        """目录和能力示例没有切片引用，整批核对当时展示的文档 ID 和名称。"""
+        snapshots: dict[UUID, set[tuple[UUID, str]]] = {}
+        hidden = set()
+        for message in rows:
+            meta = message.extra_metadata
+            if message.role != MessageRole.ASSISTANT or meta.get("intent") not in (
+                "catalog",
+                "capability",
+            ):
+                continue
+            entries = meta.get("visible_documents")
+            if not isinstance(entries, list):
+                hidden.add(message.id)
+                continue
+            try:
+                docs = set()
+                for entry in entries:
+                    match entry:
+                        case [str(doc_id), str(name)]:
+                            docs.add((UUID(doc_id), name))
+                        case _:
+                            raise ValueError("无效的文档快照")
+                snapshots[message.id] = docs
+            except ValueError:
+                hidden.add(message.id)
+
+        ids = {doc_id for docs in snapshots.values() for doc_id, _ in docs}
+        if ids:
+            stmt = select(Document.id, Document.name).where(
+                Document.id.in_(ids),
+                Document.status == "ready",
+                _permission_where(tags),
+            )
+            visible = {
+                (doc_id, name) for doc_id, name in await self.session.execute(stmt)
+            }
+            hidden.update(mid for mid, docs in snapshots.items() if not docs <= visible)
+        return hidden
+
     async def _current_history(self, rows, tags):
         # 只改变本次读取的视图，不改动数据库快照。任一跳失效时隐藏整条回答。
-        ids = {c.chunk_id for m in rows for c in m.citations if c.chunk_id}
-        stmt = (
-            select(DocumentChunk.id, DocumentChunk.page_no, Document.name)
-            .join(Document, Document.id == DocumentChunk.document_id)
-            .where(DocumentChunk.id.in_(ids), Document.status == "ready", _published())
-        )
-        perm = _permission_where(tags)
-        if perm is not None:
-            stmt = stmt.where(perm)
-        current = (
-            {cid: (page, name) for cid, page, name in await self.session.execute(stmt)}
-            if ids
-            else {}
-        )
-        from app.retrieval.evidence import valid_projections
+        def key(c):
+            meta = c.retrieval_meta
+            sources = meta.get("sources") if isinstance(meta, dict) else None
+            projected = isinstance(sources, list) and "approved_row" in sources
+            return c.chunk_id, c.quote, projected
 
-        quotes = {
-            c.chunk_id: c.quote
-            for m in rows
-            for c in m.citations
-            if c.chunk_id and c.chunk_id not in current
+        quotes = {key(c) for m in rows for c in m.citations if c.chunk_id and c.quote}
+        ids = {cid for cid, _, projected in quotes if not projected}
+        published = await DocumentChunkRepository(self.session).published_sources(
+            ids, tags
+        )
+        current = {
+            (cid, content, False): (page, name)
+            for cid, (content, page, name) in published.items()
         }
-        projected = await valid_projections(self.session, tags, quotes)
-        current.update(projected)
+        # 只复核明确标记的行摘录。普通全文引用即使与某条摘录相同，也不能按行放行。
+        projections = {(cid, text) for cid, text, projected in quotes if projected}
+        if projections:
+            from app.retrieval.evidence import table_rows
+
+            tables = await table_rows(
+                self.session,
+                tags,
+                ids={cid for cid, _ in projections},
+                include_published=True,
+            )
+            approved = {cid: set(lines) for cid, (_, _, lines) in tables.items()}
+            for cid, quote in projections:
+                if cid in approved and approved[cid].issuperset(quote.splitlines()):
+                    chunk, name, _ = tables[cid]
+                    current[cid, quote, True] = (chunk.page_no, name)
+
+        hidden = await self._hidden_intent_messages(rows, tags)
         for i, message in enumerate(rows):
-            if any(
-                c.chunk_id not in current
-                or (c.chunk_id in projected and c.quote != quotes[c.chunk_id])
-                for c in message.citations
+            if message.id in hidden or any(
+                key(c) not in current for c in message.citations
             ):
                 rows[i] = Message(
                     id=message.id,
@@ -92,9 +141,10 @@ class ConversationRepository:
                 )
             else:
                 for c in message.citations:
-                    if (c.page_no, c.document_name) != current[c.chunk_id]:
+                    location = current[key(c)]
+                    if (c.page_no, c.document_name) != location:
                         self.session.expunge(c)
-                        c.page_no, c.document_name = current[c.chunk_id]
+                        c.page_no, c.document_name = location
         return rows
 
     async def list_messages(

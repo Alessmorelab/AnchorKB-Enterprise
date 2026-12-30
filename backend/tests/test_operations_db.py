@@ -456,7 +456,7 @@ async def test_usage_is_not_truncated(api):
             [
                 _trace(api.boss.id, refused=True, latency=5000),
                 _trace(api.boss.id, status="error", latency=90000),
-                _trace(uuid4(), cache=True),
+                _trace(uuid4(), cache=True, mode="agent"),
             ]
         )
         old = _trace(api.boss.id)
@@ -473,8 +473,14 @@ async def test_usage_is_not_truncated(api):
     assert len(data["daily"]) == 30 and sum(d["count"] for d in data["daily"]) == 1203
     assert [u["questions"] for u in data["users"]] == [1202, 1]
     assert data["users"][1]["display_name"] == "已删除的用户"
+    # 失败的 90 秒同样不计入各方式的平均耗时
+    assert data["modes"] == [
+        {"mode": "hybrid", "count": 1202, "latency": 1003},
+        {"mode": "agent", "count": 1, "latency": 1000},
+    ]
     overview = await api.call("GET", "/ops/overview", token=api.token)
-    assert overview["requests"] == 1203 and overview["modes"] == {"hybrid": 1203}
+    assert overview["requests"] == 1203
+    assert overview["modes"] == {"hybrid": 1202, "agent": 1}
     assert len(overview["rows"]) == 40
 
 

@@ -11,23 +11,25 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from langsmith import traceable
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.intent import BLOCKED, try_handle_conversational_intent
+from app.agent.routing import requires_planning, same_question
 from app.core.config import settings
 from app.core.metrics import stage
-from app.core.scope import step_sink, strategy
+from app.core.scope import base_id, step_sink, strategy, trace
 from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.core.observability import build_trace_url, get_current_trace_id
-from app.db.models import AnswerCitation, Conversation, Message, User
+from app.db.models import AnswerCitation, Conversation, Document, Message, User
 from app.db.repositories.chunk_repo import DocumentChunkRepository
 from app.db.repositories.citation_repo import AnswerCitationRepository
 from app.db.repositories.conversation_repo import ConversationRepository
 from app.db.session import AsyncSessionLocal
 from app.ingestion import embedder
 from app.llm.answer_verifier import VerifyResult
-from app.llm.prompts import REFUSAL_ANSWER
+from app.llm.prompts import NOT_FOUND_ANSWER, REFUSAL_ANSWER
 from app.retrieval.vector_retriever import RetrievedChunk
 from app.services.permission_service import (
     WILDCARD_PERMISSION_TAG,
@@ -36,6 +38,8 @@ from app.services.permission_service import (
 from app.services.semantic_cache_service import CachedAnswer, get_semantic_cache
 from app.workflows.graph import get_rag_graph
 from app.workflows.nodes import load_context, stream_generate
+from app.workflows.nodes.generate import NO_EVIDENCE
+from app.workflows.nodes.normalize_query import has_relative_year
 from app.workflows.rag_state import RAGState
 
 logger = get_logger(__name__)
@@ -264,6 +268,7 @@ class ChatService:
         question: str,
         *,
         current_user: User,
+        rule: str | None = None,
     ) -> AsyncIterator[dict]:
         """逐事件 yield SSE 载荷。
 
@@ -295,23 +300,24 @@ class ChatService:
                     "trace_id": trace_id,
                 }
 
-                # 1. 加载上下文（仅历史消息，本轮 user 此刻尚未入库）。
-                # load_context 是唯一需要 DB session 的节点，由 service 先填好再交给图。
-                state.update(await load_context(state, session))
-
-                # 1.5 问候 / 助手能力咨询 / 知识库目录盘点意图快速响应（不触发防幻觉拒答，严格遵守 RBAC）
-                from app.agent.intent import try_handle_conversational_intent
-
+                # 已判定的本地回复不用加载历史；业务追问沿用权限过滤后的可见上下文。
+                if rule in (None, "business"):
+                    state.update(await load_context(state, session))
+                    await session.commit()  # 等待可选分类模型前归还连接
                 intent_reply = await try_handle_conversational_intent(
-                    question, permissions, session
+                    question, permissions, session, rule=rule,
+                    has_context=bool(state.get("chat_history")),
                 )
                 if intent_reply is not None:
+                    state["intent"] = intent_reply.intent
+                    if intent_reply.intent in ("catalog", "capability"):
+                        state["visible_documents"] = intent_reply.documents
+                    if intent_reply.intent in BLOCKED:
+                        state["question"] = "（已拦截的操作请求）"
                     state["answer"] = intent_reply.answer
                     state["refused"] = False
                     state["route"] = "original"
-                    state["query"] = question
-                    state["agent_steps"] = [intent_reply.step]
-                    verify_ok = VerifyResult(True, "助手能力引导与当前权限可见资产概览")
+                    state["query"] = state["question"]
                     await self._persist_user_message(state, session)
                     yield {
                         "event": "message_start",
@@ -323,49 +329,41 @@ class ChatService:
                         },
                     }
                     yield {
-                        "event": "agent_step",
-                        "data": {"step": intent_reply.step},
-                    }
-                    yield {
                         "event": "query_route",
                         "data": _build_query_route_payload(state),
                     }
-                    yield {
-                        "event": "agent_steps",
-                        "data": {"steps": [intent_reply.step]},
-                    }
+                    # 固定引导和权限内目录没有执行检索或逐句核验，不发送模拟步骤或核验标记。
                     yield {"event": "citations", "data": {"citations": []}}
                     for offset in range(0, len(intent_reply.answer), 48):
                         yield {
                             "event": "token",
                             "data": {"delta": intent_reply.answer[offset : offset + 48]},
                         }
-                    yield {
-                        "event": "verify_result",
-                        "data": _build_verify_payload(
-                            verify_ok, replacement_answer=None
-                        ),
-                    }
                     await self._persist_assistant_message(
-                        state, session, verify_result=verify_ok
+                        state, session, verify_result=None
                     )
                     yield {
                         "event": "message_end",
                         "data": {
                             "message_id": str(state["assistant_message_id"]),
                             "refused": False,
+                            "intent": intent_reply.intent,
+                            "blocked": intent_reply.intent in BLOCKED,
                         },
                     }
                     return
 
-                await session.commit()  # 后续要等待模型，先归还连接
+                state["force_plan"] = requires_planning(question)
 
-                # 2. 语义缓存：相似度阈值 + 权限范围一致才视为命中。
+                # 2. 答案缓存：同一问题、权限、策略和资料版本才命中。
                 # 命中时跳过整个图与 LLM，直接发缓存答案
                 cache_hit = query_embedding = None
-                if not state.get("chat_history") and strategy.get() == "agent":
+                cache_scope: list[str] = []
+                if settings.semantic_cache_enabled and not state.get("chat_history"):
+                    cache_scope = await self._cache_scope(session, permissions)
+                    await session.commit()
                     cache_hit, query_embedding = await self._try_cache_lookup(
-                        question, permissions
+                        question, permissions, cache_scope
                     )
                 if cache_hit is not None:
                     async for event in self._stream_cache_hit(
@@ -434,7 +432,15 @@ class ChatService:
 
                     # 5. 生成：拒答直接走拒答文案；否则流式生成并实时推送核验/自修复步骤
                     verify_result: VerifyResult | None = None
-                    if state.get("refused"):
+                    if state.get("clarification"):
+                        state["answer"] = state["clarification"]
+                        state["intent"] = "planner_clarify"
+                        if trace.get() is not None:
+                            trace.get().update(intent="planner_clarify", intent_source="planner")
+                        yield {"event": "token", "data": {"delta": state["answer"]}}
+                    elif state.get("refused"):
+                        state["intent"] = "insufficient_evidence"
+                        state["answer"] = NOT_FOUND_ANSWER
                         yield {
                             "event": "token",
                             "data": {"delta": state["answer"]},
@@ -476,12 +482,19 @@ class ChatService:
                         # 6. 答案校验，verify 失败替换为拒答文案
                         if settings.verify_answer_enabled:
                             verify_result = state["verdict"]
-                            replacement = (
-                                REFUSAL_ANSWER if not verify_result.verified else None
-                            )
+                            replacement = None
                             if not verify_result.verified:
-                                state["answer"] = REFUSAL_ANSWER
                                 state["refused"] = True
+                                if verify_result.reason == NO_EVIDENCE:
+                                    state["intent"] = "insufficient_evidence"
+                                    replacement = NOT_FOUND_ANSWER
+                                    verify_result = VerifyResult(False, "")
+                                else:
+                                    state["intent"] = "unverified"
+                                    replacement = REFUSAL_ANSWER
+                                    # 内部核验意见可能包含尚未证实的数字。对用户只解释未发布原因。
+                                    verify_result = VerifyResult(False, "部分结论未能通过原文核验，请缩小问题范围后再试。")
+                                state["answer"] = replacement
                             yield {
                                 "event": "verify_result",
                                 "data": _build_verify_payload(
@@ -526,6 +539,8 @@ class ChatService:
                 # query_embedding 在 cache lookup 阶段已经算过一次，直接复用
                 if (
                     settings.semantic_cache_enabled
+                    and verify_result is not None
+                    and verify_result.verified
                     and not state.get("refused")
                     and not any(c.wiki_topic for c in state.get("retrieved_chunks", []))
                     and query_embedding is not None
@@ -535,7 +550,7 @@ class ChatService:
                         query_embedding=query_embedding,
                         answer=state["answer"],
                         citations=citations_payload,
-                        permission_scope=permissions,
+                        permission_scope=cache_scope,
                     )
 
                 yield {
@@ -543,6 +558,7 @@ class ChatService:
                     "data": {
                         "message_id": str(state["assistant_message_id"]),
                         "refused": bool(state.get("refused")),
+                        "intent": state.get("intent", "business"),
                     },
                 }
 
@@ -563,16 +579,34 @@ class ChatService:
                     },
                 }
 
+    async def _cache_scope(
+        self, session: AsyncSession, permissions: list[str]
+    ) -> list[str]:
+        """缓存的适用范围。
+
+        策略不同答案可能不同，并排对比时不能互相借用。文档新增、换版、删除或改权限后，
+        数量或更新时间随之变化，旧答案自然失效，由 Worker 进程入库的也不例外。
+        """
+        count, changed = (
+            await session.execute(
+                select(func.count(), func.max(Document.updated_at)).where(
+                    Document.library_id == base_id.get()
+                )
+            )
+        ).one()
+        return [*permissions, f"mode={strategy.get()}", f"docs={count}@{changed}"]
+
     async def _try_cache_lookup(
-        self, question: str, permissions: list[str]
+        self, question: str, permissions: list[str], scope: list[str]
     ) -> tuple[CachedAnswer | None, list[float] | None]:
-        """查询语义缓存。
+        """查询答案缓存。向量只用来找候选，是否同一问题由 same_question 决定。
 
         返回 (命中项, query_embedding)：
         - 关掉缓存或 embedding 失败时全部返回 (None, None)，主链路兜底
         - 未命中时返回 (None, embedding)，外层在 save 阶段可以直接复用
         """
-        if not settings.semantic_cache_enabled:
+        # 相对年份跨年会改变含义。
+        if not settings.semantic_cache_enabled or has_relative_year(question):
             return None, None
         try:
             embedding = await embedder.embed_query(question)
@@ -580,12 +614,14 @@ class ChatService:
             logger.exception("semantic cache: embedding failed, skip lookup")
             return None, None
         try:
-            cached = await get_semantic_cache().lookup(embedding, permissions)
+            cached = await get_semantic_cache().lookup(embedding, scope)
         except Exception:
             logger.exception("semantic cache unavailable")
             return None, None
         # 文档可能已经删除、重建、编辑或改了权限。仅复用仍可见且原文未变的引用。
         if cached:
+            if not same_question(question, cached.cached_question):
+                return None, embedding
             quotes = {
                 _safe_uuid(c.get("chunk_id")): c.get("quote") for c in cached.citations
             }
@@ -657,6 +693,8 @@ class ChatService:
         user_msg = ConversationRepository.make_user_message(
             state["conversation_id"], content=state["question"]
         )
+        if state.get("intent"):
+            user_msg.extra_metadata = {"intent": state["intent"]}
         await repo.add_messages([user_msg])
         await session.commit()
         state["user_message_id"] = user_msg.id
@@ -681,6 +719,10 @@ class ChatService:
             # 正常 RAG 路径产生的消息一定不是缓存命中
             "cache_hit": False,
         }
+        if state.get("intent"):
+            extra_metadata["intent"] = state["intent"]
+        if "visible_documents" in state:
+            extra_metadata["visible_documents"] = state["visible_documents"]
         if verify_result is not None:
             # verify_result 复用 SSE 载荷格式，但 metadata 不需要 replacement_answer
             extra_metadata["verify_result"] = _build_verify_payload(
@@ -785,9 +827,19 @@ class ChatService:
         """
         permissions = compute_user_permission_tags(current_user)
         trace_id = get_current_trace_id()
+        short = await try_handle_conversational_intent(question, permissions, self.session)
+        if short:
+            if short.intent in BLOCKED:
+                await self.session.commit()  # 仅写操作拦截审计
+            return MCPChatAnswer(
+                answer=short.answer,
+                refused=short.intent in BLOCKED or short.intent == "off_topic",
+                citations=[], trace_id=trace_id,
+            )
         state: RAGState = {
             "conversation_id": UUID(int=0),  # 占位，MCP 不写库
             "question": question,
+            "force_plan": requires_planning(question),
             "chat_history": [],
             "permissions": permissions,
             "trace_id": trace_id,
@@ -796,7 +848,9 @@ class ChatService:
         final_state = await get_rag_graph().ainvoke(state)
         state.update(final_state)  # type: ignore[arg-type]
 
-        if state.get("refused"):
+        if state.get("clarification"):
+            answer = state["clarification"]
+        elif state.get("refused"):
             answer = state["answer"]
         else:
             parts: list[str] = []
@@ -845,6 +899,7 @@ class ChatService:
         state: RAGState = {
             "conversation_id": UUID(int=0),  # 占位，评测不写库所以用不到
             "question": question,
+            "force_plan": requires_planning(question),
             "chat_history": [],
             "permissions": [WILDCARD_PERMISSION_TAG],
             "trace_id": trace_id,
@@ -856,7 +911,9 @@ class ChatService:
 
             verify_result: VerifyResult | None = None
             first_token_latency_ms: int | None = None
-            if state.get("refused"):
+            if state.get("clarification"):
+                answer = state["clarification"]
+            elif state.get("refused"):
                 answer = state["answer"]
             else:
                 # stream_generate 是 AsyncIterator[str]，评测里直接拼成整段；

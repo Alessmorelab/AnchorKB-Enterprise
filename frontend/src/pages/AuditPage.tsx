@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
-import { App, Button, Input, Select, Table } from 'antd'
+import { Alert, App, Button, Input, Pagination, Select, Skeleton } from 'antd'
 import { DownloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { download, roles } from '@/api/workspace'
 import { listAuditActions, listAuditLogs } from '@/client/sdk.gen'
 import type { AuditRead } from '@/client/types.gen'
-import { formatTime } from '@/utils/format'
 
 const CATEGORIES: Record<string, string> = {
   auth: '登录与密码',
+  chat: '问答',
   api_key: 'API 密钥',
   user: '用户',
   role: '角色',
@@ -27,6 +27,24 @@ const RANGES = [
   { label: '最近 7 天', value: 7 },
   { label: '最近 30 天', value: 30 },
 ]
+
+/** 按日期归拢，同一天的排在一起。 */
+function byDay(items: AuditRead[]): [string, AuditRead[]][] {
+  const days = new Map<string, AuditRead[]>()
+  for (const item of items) {
+    const day = new Date(item.created_at).toLocaleDateString('zh-CN', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      weekday: 'long',
+    })
+    days.set(day, [...(days.get(day) ?? []), item])
+  }
+  return [...days]
+}
+
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 
 function describe({ detail, target_name }: AuditRead): string {
   const d = detail as Record<string, string | undefined>
@@ -151,49 +169,46 @@ export function AuditPage() {
         />
       </div>
 
-      <Table<AuditRead>
-        rowKey="id"
-        loading={query.isLoading || query.isPlaceholderData}
-        dataSource={query.data?.items ?? []}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: '没有符合条件的记录' }}
-        pagination={{
-          current: page,
-          pageSize,
-          total: query.data?.total ?? 0,
-          showSizeChanger: true,
-          hideOnSinglePage: true,
-          pageSizeOptions: [20, 50, 100],
-          onChange: (p, size) => {
-            setPage(p)
-            setPageSize(size)
-          },
-        }}
-        columns={[
-          { title: '时间', dataIndex: 'created_at', width: 190, render: (v: string) => formatTime(v) },
-          { title: '操作人', dataIndex: 'actor_name', width: 130 },
-          {
-            title: '操作',
-            dataIndex: 'label',
-            width: 150,
-            render: (label: string, r) =>
-              r.action === 'auth.login_failed' ? (
-                <span className="obs-status bad">{label}</span>
-              ) : (
-                label
-              ),
-          },
-          {
-            title: '对象',
-            dataIndex: 'target_name',
-            width: 240,
-            ellipsis: true,
-            render: (v: string | null) => v ?? '—',
-          },
-          { title: '详情', key: 'detail', width: 240, ellipsis: true, render: (_, r) => describe(r) },
-          { title: '来源地址', dataIndex: 'ip', width: 140, render: (v: string | null) => v ?? '—' },
-        ]}
-      />
+      {query.isError ? (
+        <Alert type="error" title="日志加载失败" />
+      ) : !query.data ? (
+        <Skeleton active paragraph={{ rows: 10 }} />
+      ) : query.data.items.length === 0 ? (
+        <div className="obs-empty">没有符合条件的记录。</div>
+      ) : (
+        <div className="obs-log" aria-busy={query.isPlaceholderData}>
+          {byDay(query.data.items).map(([day, items]) => (
+            <section key={day}>
+              <h2>{day}</h2>
+              <ol>
+                {items.map((r) => (
+                  <li key={r.id} className={r.action === 'auth.login_failed' ? 'bad' : ''}>
+                    <time dateTime={r.created_at}>{clock(r.created_at)}</time>
+                    <div>
+                      <strong>{r.actor_name}</strong> {r.label}
+                      {r.target_name && <b>{r.target_name}</b>}
+                      {describe(r) && <small>{describe(r)}</small>}
+                    </div>
+                    <span>{r.ip}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ))}
+          <Pagination
+            hideOnSinglePage={query.data.total <= 20}
+            current={page}
+            pageSize={pageSize}
+            total={query.data.total}
+            showSizeChanger
+            pageSizeOptions={[20, 50, 100]}
+            onChange={(p, size) => {
+              setPage(p)
+              setPageSize(size)
+            }}
+          />
+        </div>
+      )}
     </div>
   )
 }

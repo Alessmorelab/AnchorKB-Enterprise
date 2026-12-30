@@ -3,27 +3,27 @@
 执行内容：
 1. 将默认知识库（id=1）命名为「星图数科·企业全景知识库」，配置 12 组企业高频实体别名；
 2. 创建模拟公司部门角色与演示成员账号（研发成员 dev_lin、财务专员 fin_chen），验证 RBAC 隔离；
-3. 按顺序导入全部 40 份「星图数科」原创上市公司文档（把 40-2026-09 组织调整通知放到最后导入，
-   使其与 25-架构总览产生真实单值冲突，自动在 Wiki 待审核生成红绿 Diff 提案）；
-4. 同步导入 8 份中文企业通用制度 demo_docs 与 31 部中国国家核心企业法律法规，
-   使默认知识库直接达到 80+ 份演示语料规模。
+3. 按编号导入 56 份「星图数科」原创公司文档（40-2026-09 组织调整通知排在 25-架构总览之后，
+   产生真实单值冲突，自动在 Wiki 待审核生成红绿 Diff 提案）；
+4. 导入 31 份法律法规，默认共 87 份。指定 --include-demo 可额外导入 8 份通用演示文档。
+已经就绪的文档会跳过，知识库里已有前 40 份时只补后面新增的。
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import httpx
-from demo_env import credential
-from sqlalchemy import update
+if TYPE_CHECKING:
+    import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
 
 LISTED_DIR = ROOT / "backend/app/evaluation/datasets/listed_company_docs"
 ENTERPRISE_DIR = ROOT / "backend/app/evaluation/datasets/enterprise_docs"
@@ -54,6 +54,8 @@ ROLES = [
 
 
 async def rename_default_library() -> None:
+    from sqlalchemy import update
+
     from app.db.models import Library
     from app.db.session import AsyncSessionLocal
 
@@ -82,6 +84,8 @@ def wait_ready(
 
 
 def setup_roles_and_members(client: httpx.Client) -> None:
+    from demo_env import credential
+
     existing_roles = {
         r["name"]: r for r in client.get("roles").raise_for_status().json()
     }
@@ -147,10 +151,10 @@ def setup_aliases(client: httpx.Client) -> None:
         print(f"已配置 {added} 组上市公司实体别名映射", flush=True)
 
 
-def collect_documents() -> list[tuple[Path, list[str]]]:
+def collect_documents(*, include_demo: bool = False) -> list[tuple[Path, list[str]]]:
     plan: list[tuple[Path, list[str]]] = []
 
-    # 1. 40 份「星图数科」原创上市公司文档（40-组织调整通知保持最后，确保触发 Wiki 待审冲突）
+    # 1. 56 份「星图数科」原创公司文档，按编号顺序导入（40 号晚于 25 号，触发 Wiki 待审冲突）
     listed_manifest = json.loads(
         (LISTED_DIR / "manifest.json").read_text(encoding="utf-8")
     )
@@ -159,17 +163,18 @@ def collect_documents() -> list[tuple[Path, list[str]]]:
             (LISTED_DIR / item["filename"], list(item.get("permission_tags") or []))
         )
 
-    # 2. 8 份中文企业制度 demo_docs（兼容 seed 50 题与 smoke 5 题）
-    demo_tags = {
-        "信息安全规范.md": ["security"],
-        "API接口文档-用户服务.md": ["rd"],
-        "产品技术规格-A100.md": ["rd", "sales"],
-        "产品技术规格-B200.md": ["rd", "sales"],
-    }
-    for p in sorted(DEMO_DIR.glob("*.md")):
-        plan.append((p, demo_tags.get(p.name, [])))
+    # 可选演示文档沿用原导入顺序和权限标签。
+    if include_demo:
+        demo_tags = {
+            "信息安全规范.md": ["security"],
+            "API接口文档-用户服务.md": ["rd"],
+            "产品技术规格-A100.md": ["rd", "sales"],
+            "产品技术规格-B200.md": ["rd", "sales"],
+        }
+        for p in sorted(DEMO_DIR.glob("*.md")):
+            plan.append((p, demo_tags.get(p.name, [])))
 
-    # 3. 31 部中国国家核心企业法律法规（Markdown 原文，补齐上市公司法务合规底线库）
+    # 2. 31 部中国国家核心企业法律法规（Markdown 原文，补齐上市公司法务合规底线库）
     ent_manifest = json.loads(
         (ENTERPRISE_DIR / "manifest.json").read_text(encoding="utf-8")
     )
@@ -182,15 +187,41 @@ def collect_documents() -> list[tuple[Path, list[str]]]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description="导入星图数科 56 份公司文档和 31 份法律法规，默认共 87 份。",
+    )
+    parser.add_argument(
+        "--include-demo",
+        action="store_true",
+        help="额外导入 8 份通用演示文档，共 95 份。",
+    )
+    parser.add_argument(
+        "--base-url", default="http://127.0.0.1:8100/api/", help="后端接口地址"
+    )
+    args = parser.parse_args()
+
+    import httpx
+    from demo_env import credential
+
+    plan = collect_documents(include_demo=args.include_demo)
+    sys.path.insert(0, str(ROOT / "backend"))
+    # 确保脚本直接运行时能命中 rag_cloud 数据库
+    if not os.environ.get("DATABASE_URL"):
+        env_local = ROOT / ".env.local"
+        if env_local.exists():
+            for line in env_local.read_text().splitlines():
+                if line.startswith("LOCAL_DB_PASSWORD="):
+                    pwd = line.split("=", 1)[1].strip()
+                    os.environ["DATABASE_URL"] = (
+                        f"postgresql+asyncpg://rag:{pwd}@127.0.0.1:55432/rag_cloud"
+                    )
     asyncio.run(rename_default_library())
-    plan = collect_documents()
     print(
         f"计划向「星图数科·企业全景知识库 (id=1)」导入 {len(plan)} 份文档", flush=True
     )
 
-    with httpx.Client(
-        base_url="http://127.0.0.1:8100/api/", timeout=120.0, trust_env=False
-    ) as client:
+    with httpx.Client(base_url=args.base_url, timeout=120.0, trust_env=False) as client:
         tok = (
             client.post(
                 "auth/login", json={"username": "admin", "password": credential()}
@@ -203,12 +234,18 @@ def main() -> None:
         setup_roles_and_members(client)
         setup_aliases(client)
 
-        existing = {
-            d["name"]: d
-            for d in client.get("documents", params={"page": 1, "page_size": 100})
-            .raise_for_status()
-            .json()["items"]
-        }
+        # 接口每页最多 100 份，文档较多时逐页取完，否则后面的会被当成缺失重复上传
+        existing, page = {}, 1
+        while True:
+            batch = (
+                client.get("documents", params={"page": page, "page_size": 100})
+                .raise_for_status()
+                .json()["items"]
+            )
+            existing.update({d["name"]: d for d in batch})
+            if len(batch) < 100:
+                break
+            page += 1
 
         t_all = time.perf_counter()
         ok = 0
@@ -257,14 +294,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    # 确保脚本直接运行时能命中 rag_cloud 数据库
-    if not os.environ.get("DATABASE_URL"):
-        env_local = ROOT / ".env.local"
-        if env_local.exists():
-            for line in env_local.read_text().splitlines():
-                if line.startswith("LOCAL_DB_PASSWORD="):
-                    pwd = line.split("=", 1)[1].strip()
-                    os.environ["DATABASE_URL"] = (
-                        f"postgresql+asyncpg://rag:{pwd}@127.0.0.1:55432/rag_cloud"
-                    )
     main()

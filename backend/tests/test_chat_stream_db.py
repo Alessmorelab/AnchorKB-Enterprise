@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.agent import tools
 from app.api.routes import chat as chat_route
 from app.api.routes import documents as documents_route
-from app.api.schemas.chat import ChatRequest
+from app.api.schemas.chat import ChatRequest, MessageRead
 from app.core.config import settings
 from app.core.redis import get_redis
 from app.core.scope import base_id, strategy
@@ -29,9 +29,10 @@ from app.db.models import (
     Role,
     User,
 )
+from app.db.repositories.conversation_repo import ConversationRepository
 from app.ingestion import embedder
-from app.llm.prompts import REFUSAL_ANSWER
-from app.services import run_liveness
+from app.llm.prompts import NOT_FOUND_ANSWER, REFUSAL_ANSWER
+from app.services import chat_service, run_liveness
 from app.services.auth_service import AuthService
 from app.services.chat_service import ChatService
 from tests.conftest import DATABASE_URL, needs_db, needs_redis
@@ -168,6 +169,19 @@ async def test_rejected_draft_is_not_saved_and_errors_hide_details(
     events = await ask()
     assert any(e["event"] == "draft" and "九天" in e["data"]["text"] for e in events)
     assert (await messages_of(db, conversation))[-1] == ("assistant", REFUSAL_ANSWER)
+    async with db() as session:
+        saved = await ConversationRepository(session).list_messages(
+            conversation.id, ["*"]
+        )
+    assert [MessageRead.from_orm(m).refused for m in saved] == [False, True]
+
+    # 模型读完没有写出结论，提示用户补充条件，不说成“核验未通过”
+    scripted(monkeypatch, Draft=dict(statements=[]))
+    events = await ask()
+    [check] = [e["data"] for e in events if e["event"] == "verify_result"]
+    assert check["replacement_answer"] == NOT_FOUND_ANSWER and check["reason"] is None
+    assert events[-1]["data"]["intent"] == "insufficient_evidence"
+    assert (await messages_of(db, conversation))[-1] == ("assistant", NOT_FOUND_ANSWER)
 
     scripted(monkeypatch, Draft=RuntimeError("https://内部地址 key=sk-secret"))
     last = (await ask())[-1]
@@ -175,6 +189,47 @@ async def test_rejected_draft_is_not_saved_and_errors_hide_details(
     scripted(monkeypatch, Report=TimeoutError())
     last = (await ask())[-1]
     assert last["data"]["code"] == "verification_unavailable"
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_repeated_question_reuses_answer_until_documents_change(
+    db, pool, monkeypatch
+):
+    """普通检索也能复用答案。策略不同，或资料有增减、换版时重新回答。"""
+
+    class Memory(dict):
+        async def lookup(self, _, scope):
+            return self.get(tuple(scope))
+
+        async def save(self, *, question, answer, citations, permission_scope, **_):
+            self[tuple(permission_scope)] = chat_service.CachedAnswer(
+                answer, citations, question
+            )
+
+    memory = Memory()
+    monkeypatch.setattr(settings, "semantic_cache_enabled", True)
+    monkeypatch.setattr(chat_service, "get_semantic_cache", lambda: memory)
+    await add_document(db, contents=["设备借用最长七天。"])
+    scripted(monkeypatch)
+
+    async def ask(mode):
+        user, conversation = await add_user(db)
+        token = strategy.set(mode)
+        try:
+            async with async_sessionmaker(pool, expire_on_commit=False)() as session:
+                stream = ChatService(session).stream_answer(
+                    conversation.id, "设备借用最长多久", current_user=user
+                )
+                events = [e async for e in stream]
+        finally:
+            strategy.reset(token)
+        assert events[-1]["event"] == "message_end" and not events[-1]["data"]["refused"]
+        return events[0]["data"]["cache_hit"]
+
+    assert [await ask(m) for m in ("hybrid", "hybrid", "graph")] == [False, True, False]
+    await add_document(db, "新制度.md", contents=["设备借用最长五天。"])
+    assert await ask("hybrid") is False
 
 
 @needs_db
@@ -424,3 +479,32 @@ async def test_generic_terms_follow_library_name(monkeypatch):
 
     assert await generic.tenant_terms(Session()) == {"海风", "风物", "物流"}
     assert generic.is_year("2031") and not generic.is_year("2131x")
+
+
+@needs_db
+@pytest.mark.asyncio
+async def test_greeting_with_capability_question_skips_retrieval(db, pool, monkeypatch):
+    from app.services import chat_service
+
+    user, conversation = await add_user(db, tags=("财务",))
+    await add_document(db, "差旅制度.md", permission_tags=["财务"])
+    await add_document(db, "研发手册.md", permission_tags=["研发"])
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("助手介绍不应查询语义缓存或进入检索图")
+
+    monkeypatch.setattr(ChatService, "_try_cache_lookup", unexpected)
+    monkeypatch.setattr(chat_service, "get_rag_graph", unexpected)
+    question = "你好，你能做什么"
+    async with db() as session:
+        events = [
+            event
+            async for event in ChatService(session).stream_answer(
+                conversation.id, question, current_user=user
+            )
+        ]
+    answer = "".join(e["data"]["delta"] for e in events if e["event"] == "token")
+    assert events[-1]["event"] == "message_end" and not events[-1]["data"]["refused"]
+    assert "你好" in answer and "差旅制度" in answer and "研发手册" not in answer
+    assert not {"verify_result", "agent_step"} & {e["event"] for e in events}
+    assert await messages_of(db, conversation) == [("user", question), ("assistant", answer)]

@@ -41,8 +41,19 @@ export function RolesPage() {
   const deleteMutation = useDeleteRoleMutation()
 
   const columns = [
-    { title: '名称', dataIndex: 'name', key: 'name' },
-    { title: '描述', dataIndex: 'description', key: 'description' },
+    {
+      title: '角色',
+      dataIndex: 'description',
+      key: 'description',
+      render: (description: string, record: RoleRead) => (
+        <div className="obs-person">
+          <div>
+            <strong>{description || record.name}</strong>
+            {description && <small>{record.name}</small>}
+          </div>
+        </div>
+      ),
+    },
     {
       title: '能看到的标签',
       dataIndex: 'permission_tags',
@@ -51,7 +62,11 @@ export function RolesPage() {
         tags.length === 0 ? (
           <span className="obs-sec-note">无，只能看全员可见的文档</span>
         ) : (
-          tags.map((t) => (t === '*' ? '全部文档' : t)).join('、')
+          <span className="obs-tags">
+            {tags.map((t) => (
+              <span key={t}>{t === '*' ? '全部文档' : t}</span>
+            ))}
+          </span>
         ),
     },
     {
@@ -173,7 +188,7 @@ function CreateRoleModal({ open, onClose }: { open: boolean; onClose: () => void
           name="name"
           label="名称"
           rules={[{ required: true }]}
-          extra="内置角色 admin / user 已存在；推荐用业务标签（hr / sales 等）"
+          extra="英文或拼音，例如 hr、sales。创建后不能修改"
         >
           <Input />
         </Form.Item>
@@ -183,7 +198,7 @@ function CreateRoleModal({ open, onClose }: { open: boolean; onClose: () => void
         <Form.Item
           name="permission_tags"
           label="权限标签"
-          extra={'特殊值 "*" 表示通配（admin 专用）；空数组表示无任何业务权限'}
+          extra="文档带有其中任何一个标签，这个角色就能看到。留空则只能看全员可见的文档"
         >
           <PermissionTagsField />
         </Form.Item>

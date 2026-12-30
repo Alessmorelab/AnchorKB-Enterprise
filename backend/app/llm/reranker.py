@@ -19,6 +19,7 @@ from langsmith import traceable
 from app.core.config import settings
 from app.core.exceptions import ConfigurationError
 from app.core.logging import get_logger
+from app.core.scope import trace
 from app.retrieval.vector_retriever import RetrievedChunk
 
 logger = get_logger(__name__)
@@ -107,6 +108,13 @@ class Reranker:
         )
         response.raise_for_status()
         data = response.json()
+        record = trace.get()
+        if record is not None:
+            usage = data.get("usage") or {}
+            tokens = usage.get("total_tokens") or usage.get("input_tokens")
+            record["rerank_calls"] = record.get("rerank_calls", 0) + 1
+            if isinstance(tokens, int):
+                record["rerank_tokens"] = record.get("rerank_tokens", 0) + tokens
         results = data.get("results") or []
         if not isinstance(results, list) or len(results) == 0:
             raise ValueError(f"rerank 响应缺少 results：{data!r}")

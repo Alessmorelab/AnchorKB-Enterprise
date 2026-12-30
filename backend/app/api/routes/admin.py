@@ -120,6 +120,7 @@ async def get_usage(
 ) -> UsageRead:
     return UsageRead(
         **await usage.summary(session, days=days),
+        modes=await usage.by_mode(session, days=days),
         users=await usage.by_user(session, days=days),
     )
 

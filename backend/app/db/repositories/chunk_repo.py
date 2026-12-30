@@ -52,6 +52,14 @@ class ChunkStats:
     max_length: int
 
 
+# 审核后拆出的失效说法与原切片序号相同，排在它后面。加上 id，翻页时才不会重复或遗漏
+_IN_ORDER = (
+    DocumentChunk.chunk_index,
+    DocumentChunk.created_at,
+    DocumentChunk.id,
+)
+
+
 def _published():
     """保守隔离整个混合切片，禁止未发布的原文通过其他有效关系进入生成上下文。"""
     facts = (
@@ -92,7 +100,7 @@ class DocumentChunkRepository:
         stmt = (
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document_id)
-            .order_by(DocumentChunk.chunk_index.asc())
+            .order_by(*_IN_ORDER)
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
@@ -106,7 +114,7 @@ class DocumentChunkRepository:
         items_stmt = (
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document_id)
-            .order_by(DocumentChunk.chunk_index.asc())
+            .order_by(*_IN_ORDER)
             .offset(offset)
             .limit(page_size)
         )
@@ -275,6 +283,8 @@ class DocumentChunkRepository:
     async def all_visible(
         self, ids: set[UUID] | dict[UUID, str], permissions: list[str]
     ) -> bool:
+        if isinstance(ids, dict):
+            return await self.quotes_current(ids, permissions, allow_projections=True)
         stmt = (
             select(func.count(DocumentChunk.id))
             .join(Document, Document.id == DocumentChunk.document_id)
@@ -283,38 +293,55 @@ class DocumentChunkRepository:
         condition = _permission_where(permissions)
         if condition is not None:
             stmt = stmt.where(condition)
-        if isinstance(ids, dict):
-            from app.retrieval.evidence import valid_projections
-
-            visible = set(
-                await self.session.scalars(
-                    stmt.with_only_columns(DocumentChunk.id, maintain_column_froms=True)
-                )
-            )
-            missing = {k: v for k, v in ids.items() if k not in visible}
-            return len(
-                await valid_projections(self.session, permissions, missing)
-            ) == len(missing)
         return await self.session.scalar(stmt) == len(ids)
 
-    async def quotes_current(
-        self, quotes: dict[UUID, str], permissions: list[str]
-    ) -> bool:
-        """引用的切片全部可见，且正文与引用时逐字一致。"""
+    async def published_sources(
+        self, ids: set[UUID], permissions: list[str]
+    ) -> dict[UUID, tuple[str, int | None, str]]:
+        """按当前库和权限一次读取已发布切片的正文、页码和文档名。"""
+        if not ids:
+            return {}
         stmt = (
-            select(DocumentChunk.id, DocumentChunk.content)
-            .join(Document, Document.id == DocumentChunk.document_id)
-            .where(
-                DocumentChunk.id.in_(quotes),
-                Document.status == "ready",
-                _published(),
+            select(
+                DocumentChunk.id,
+                DocumentChunk.content,
+                DocumentChunk.page_no,
+                Document.name,
             )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(DocumentChunk.id.in_(ids), Document.status == "ready", _published())
         )
         condition = _permission_where(permissions)
         if condition is not None:
             stmt = stmt.where(condition)
-        rows = (await self.session.execute(stmt)).all()
-        return dict((cid, content) for cid, content in rows) == quotes
+        return {
+            cid: (content, page, name)
+            for cid, content, page, name in await self.session.execute(stmt)
+        }
+
+    async def quotes_current(
+        self,
+        quotes: dict[UUID, str],
+        permissions: list[str],
+        *,
+        allow_projections: bool = False,
+    ) -> bool:
+        """普通引用必须逐字匹配，流式复核还允许隔离表中已审核的行。"""
+        if any(not quote for quote in quotes.values()):
+            return False
+        current = await self.published_sources(set(quotes), permissions)
+        if any(content != quotes[cid] for cid, (content, _, _) in current.items()):
+            return False
+        missing = {cid: quote for cid, quote in quotes.items() if cid not in current}
+        if not missing:
+            return True
+        if not allow_projections:
+            return False
+
+        from app.retrieval.evidence import valid_projections
+
+        projected = await valid_projections(self.session, permissions, missing)
+        return projected.keys() == missing.keys()
 
     async def count_visible(
         self,

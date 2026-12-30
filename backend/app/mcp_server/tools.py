@@ -19,11 +19,13 @@ from typing import Literal
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
+from app.agent.routing import classify_conversational_intent
 from app.api.schemas.documents import DocumentStatusValue
 from app.core.config import settings
-from app.core.exceptions import AppException
+from app.core.exceptions import AppException, PermissionDeniedError
 from app.core.logging import get_logger
 from app.core.metrics import begin, finish
+from app.core.scope import credential_key_id
 from app.core.rate_limiter import get_rate_limiter, spend_daily_question
 from app.db.models import DocumentStatus
 from app.db.session import AsyncSessionLocal
@@ -39,6 +41,7 @@ from app.mcp_server.schemas import (
 )
 from app.services.chat_service import ChatService
 from app.services.document_service import DocumentService
+from app.services.library import citation_quotes, still_allowed
 from app.services.permission_service import compute_user_permission_tags, is_admin
 from app.services.usage import save_trace
 
@@ -119,10 +122,13 @@ def register_tools(mcp: FastMCP) -> None:
             raise ToolError(f"question 不能超过 {_MAX_QUESTION_CHARS} 个字符")
         await _enforce_rate_limit(user)
         try:
-            await spend_daily_question(user.id)
+            if classify_conversational_intent(question) is None:
+                await spend_daily_question(user.id)
         except AppException as exc:
             raise ToolError(exc.message) from exc
 
+        tags = compute_user_permission_tags(user)
+        version, key_id = user.token_version, credential_key_id.get()
         # 与页面提问记入同一份用量统计，否则外部调用的费用不可见
         start = time.perf_counter()
         trace = begin(question, "mcp")
@@ -131,9 +137,14 @@ def register_tools(mcp: FastMCP) -> None:
                 result = await ChatService(session).answer_for_mcp(
                     question, current_user=user
                 )
+            quotes = citation_quotes(result.citations)
+            if not await still_allowed(user.id, tags, quotes, version, key_id):
+                raise PermissionDeniedError("权限或来源已变更")
             trace.update(status="ok", refused=result.refused)
         except Exception as exc:
-            trace["status"] = "error"
+            trace["status"] = (
+                "revoked" if isinstance(exc, PermissionDeniedError) else "error"
+            )
             raise _to_tool_error(exc, default="问答处理失败") from exc
         finally:
             finish(trace, start)

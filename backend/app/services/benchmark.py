@@ -59,6 +59,7 @@ CORPORA = {
     "listed_company": "listed_company_docs",
     "agent_hard": "listed_company_docs",
     "scope_math": "listed_company_docs",
+    "company_daily": "listed_company_docs",
     "enterprise_standard": "enterprise_docs",
     "complex_crawled": "crawled_docs",
 }

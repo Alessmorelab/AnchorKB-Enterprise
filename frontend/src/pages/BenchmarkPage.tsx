@@ -106,19 +106,21 @@ function tierScore(s: TierStats | undefined): number | null {
   return recall * 0.45 + mrr * 0.35 + refusal * 0.2
 }
 
-const METRICS = [
-  { value: 'accuracy', label: '回答准确' },
-  { value: 'recall', label: '召回@5' },
-  { value: 'mrr', label: 'MRR' },
-  { value: 'refusal', label: '拒答准确' },
-  { value: 'latency', label: '平均耗时' },
+/** 并排的四张小图：答得对不对、该拒的拒没拒、多久、多少钱 */
+const PANELS = [
+  { key: 'accuracy', label: '回答准确', low: false },
+  { key: 'recall', label: '召回@5', low: false },
+  { key: 'refusal', label: '拒答准确', low: false },
+  { key: 'latency', label: '平均耗时', low: true },
+  { key: 'cost', label: '单次费用', low: true },
 ] as const
-type Metric = (typeof METRICS)[number]['value']
+type Metric = (typeof PANELS)[number]['key']
 
 const DATASET_NAMES: Record<string, string> = {
   listed_company: '模拟上市公司',
   agent_hard: '智能体难题',
   scope_math: '范围与计算',
+  company_daily: '日常办事',
 }
 const datasetName = (name: string) => DATASET_NAMES[name] ?? name
 
@@ -126,7 +128,7 @@ const fmtSec = (ms: number | null | undefined) => (ms == null ? '—' : `${(ms /
 
 function fmtMetric(metric: Metric, v: number | null | undefined) {
   if (metric === 'latency') return fmtSec(v)
-  return metric === 'mrr' ? fmtScore(v) : fmtPct(v)
+  return metric === 'cost' ? fmtCost(v) : fmtPct(v)
 }
 
 function caseStatus(row: ExperimentRow): { tone: string; label: string } {
@@ -145,7 +147,6 @@ export function BenchmarkPage() {
   const [paired, setPaired] = useState(false)
   const [judge, setJudge] = useState<boolean>(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [focusMetric, setFocusMetric] = useState<Metric>('accuracy')
   const [caseFilter, setCaseFilter] = useState<'all' | 'issues'>('all')
 
   const query = useQuery({
@@ -246,24 +247,20 @@ export function BenchmarkPage() {
   }
   if (!query.data) return <Skeleton active paragraph={{ rows: 8 }} />
 
-  const statOf = (tier: Tier, key: 'accuracy' | 'recall' | 'mrr' | 'refusal' | 'latency' | 'p95') =>
-    active?.summary?.[tier]?.[key] ?? null
+  type Stat = Metric | 'mrr' | 'p95'
+  const statOf = (tier: Tier, key: Stat) => active?.summary?.[tier]?.[key] ?? null
   /** 该项最好的成绩；全部相同时不标，避免整列加粗 */
-  const bestMark = (
-    tier: Tier,
-    key: 'accuracy' | 'recall' | 'mrr' | 'refusal' | 'latency' | 'p95',
-  ) => {
+  const bestMark = (tier: Tier, key: Stat) => {
     const values = TIERS.map((t) => statOf(t, key)).filter((v) => v != null)
     const v = statOf(tier, key)
     if (v == null || new Set(values).size < 2) return undefined
-    const best = key === 'latency' || key === 'p95' ? Math.min(...values) : Math.max(...values)
-    return v === best ? 'best' : undefined
+    const low = key === 'latency' || key === 'p95' || key === 'cost'
+    return v === (low ? Math.min(...values) : Math.max(...values)) ? 'best' : undefined
   }
 
   const hasAccuracy = TIERS.some((t) => statOf(t, 'accuracy') != null)
-  const metric: Metric = focusMetric === 'accuracy' && !hasAccuracy ? 'recall' : focusMetric
-  const metricMax =
-    metric === 'latency' ? Math.max(1, ...TIERS.map((t) => statOf(t, 'latency') ?? 0)) : 1
+  // 没有判断对错时，用召回代替准确率
+  const panels = PANELS.filter((p) => p.key !== (hasAccuracy ? 'recall' : 'accuracy'))
 
   return (
     <div>
@@ -329,7 +326,7 @@ export function BenchmarkPage() {
         <div className="obs-empty">还没有评测记录。选好评测集后点「开始评测」。</div>
       ) : (
         <>
-          <div className="obs-toolbar" style={{ marginTop: 36 }}>
+          <div className="obs-toolbar" style={{ marginTop: 30 }}>
             <span className="obs-sec-note">查看记录</span>
             <Select
               aria-label="评测记录"
@@ -373,34 +370,29 @@ export function BenchmarkPage() {
             <Alert type="error" title={`评测中断：${active.error}`} style={{ marginBottom: 14 }} />
           )}
 
-          <section className="obs-section" style={{ marginTop: 20 }}>
-            <div className="obs-sec-head">
-              <h2 className="obs-sec-title">四种策略对比</h2>
-              <Select<Metric>
-                aria-label="对比的指标"
-                value={metric}
-                onChange={setFocusMetric}
-                style={{ width: 130 }}
-                options={METRICS.map((m) => ({
-                  ...m,
-                  disabled: m.value === 'accuracy' && !hasAccuracy,
-                }))}
-              />
-            </div>
-            <div style={{ maxWidth: 720, marginBottom: 26 }}>
-              {TIERS.map((tier) => {
-                const v = statOf(tier, metric)
+          <section className="obs-section" style={{ marginTop: 14 }}>
+            <h2 className="obs-sec-title">四种策略对比</h2>
+            <div className="obs-panels">
+              {panels.map((panel) => {
+                const values = TIERS.map((t) => statOf(t, panel.key))
+                // 百分比的满格是 100%，耗时和费用以最大的一项为满格
+                const full = panel.low ? Math.max(...values.map((v) => v ?? 0)) || 1 : 1
                 return (
-                  <div key={tier} className="obs-metric-row">
-                    <span>{modes[tier]}</span>
-                    <div className="obs-bar-track" style={{ height: 10 }}>
-                      <div
-                        className="obs-bar-fill"
-                        style={{ width: `${v == null ? 0 : Math.min(100, (v / metricMax) * 100)}%` }}
-                      />
-                    </div>
-                    <span>{fmtMetric(metric, v)}</span>
-                  </div>
+                  <figure key={panel.key}>
+                    <figcaption>
+                      {panel.label}
+                      <small>{panel.low ? '越低越好' : '越高越好'}</small>
+                    </figcaption>
+                    {TIERS.map((tier, i) => (
+                      <div key={tier} className={bestMark(tier, panel.key)}>
+                        <span>{modes[tier]}</span>
+                        <i>
+                          <i style={{ width: `${Math.min(100, ((values[i] ?? 0) / full) * 100)}%` }} />
+                        </i>
+                        <b>{fmtMetric(panel.key, values[i])}</b>
+                      </div>
+                    ))}
+                  </figure>
                 )
               })}
             </div>
@@ -462,7 +454,7 @@ export function BenchmarkPage() {
                         <td className={bestMark(tier, 'latency')}>{fmtSec(s?.latency)}</td>
                         <td className={bestMark(tier, 'p95')}>{fmtSec(s?.p95)}</td>
                         <td>{fmtNum(s?.tokens)}</td>
-                        <td>{fmtCost(s?.cost)}</td>
+                        <td className={bestMark(tier, 'cost')}>{fmtCost(s?.cost)}</td>
                         <td>{(s?.errors ?? 0) + (s?.judge_errors ?? 0)}</td>
                       </tr>
                     )

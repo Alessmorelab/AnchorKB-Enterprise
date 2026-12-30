@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Alert, Button, Segmented, Skeleton, Table } from 'antd'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useLibraries } from '@/api/workspace'
+import { modes, useLibraries } from '@/api/workspace'
 import { getUsage } from '@/client/sdk.gen'
 import { DailyBars } from '@/components/DailyBars'
+import { Person } from '@/components/Person'
 import { StatRow } from '@/components/StatRow'
 import { formatCost, formatCount, formatSeconds, formatTime } from '@/utils/format'
 
@@ -72,16 +73,34 @@ export function UsagePage() {
             ]}
           />
 
-          <section className="obs-section">
-            <h2 className="obs-sec-title" style={{ marginBottom: 16 }}>
-              每天的提问
-            </h2>
-            {d.requests ? (
-              <DailyBars days={d.daily} />
-            ) : (
-              <div className="obs-empty">这段时间没有人提问。</div>
+          <div className="obs-usage">
+            <section className="obs-section">
+              <h2 className="obs-sec-title">每天的提问</h2>
+              {d.requests ? (
+                <DailyBars days={d.daily} />
+              ) : (
+                <div className="obs-empty">这段时间没有人提问。</div>
+              )}
+            </section>
+            {d.modes.length > 0 && (
+              <section className="obs-section">
+                <h2 className="obs-sec-title">怎么找到答案的</h2>
+                {d.modes.map((m) => (
+                  <div key={m.mode} className="obs-mode">
+                    <span>{modes[m.mode] ?? m.mode}</span>
+                    <strong>{m.count}</strong>
+                    <div className="obs-bar-track">
+                      <div
+                        className="obs-bar-fill"
+                        style={{ width: `${(m.count / d.modes[0]!.count) * 100}%` }}
+                      />
+                    </div>
+                    <small>平均 {formatSeconds(m.latency)}</small>
+                  </div>
+                ))}
+              </section>
             )}
-          </section>
+          </div>
 
           <h2 className="obs-sec-title" style={{ margin: '32px 0 14px' }}>
             按用户
@@ -97,14 +116,7 @@ export function UsagePage() {
               {
                 title: '用户',
                 dataIndex: 'display_name',
-                render: (name: string, r) => (
-                  <>
-                    {name}
-                    {r.username && r.username !== name && (
-                      <span className="obs-sec-note"> {r.username}</span>
-                    )}
-                  </>
-                ),
+                render: (name: string, r) => <Person name={name} username={r.username} />,
               },
               { title: '提问', dataIndex: 'questions', align: 'right', width: 90 },
               { title: '没有依据', dataIndex: 'refused', align: 'right', width: 100 },

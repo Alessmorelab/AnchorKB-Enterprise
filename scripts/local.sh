@@ -28,6 +28,7 @@ fi
 case "${1:-start}" in
   stop) "${compose[@]}" stop; exit ;;
   infra) "${compose[@]}" up -d --wait; exit ;;
+  compare-benchmark) shift; export PYTHONPATH="$PWD/backend"; exec backend/.venv/bin/python scripts/compare_benchmark.py "$@" ;;
   replay-agent) shift; export PYTHONPATH="$PWD/backend"; exec backend/.venv/bin/python scripts/replay_agent.py "$@" ;;
   backfill) cd backend; exec .venv/bin/python -m app.ingestion.backfill ;;
   knowledge-test) exec backend/.venv/bin/python scripts/knowledge_test.py ;;
@@ -38,7 +39,7 @@ case "${1:-start}" in
   import-corpus) shift; exec backend/.venv/bin/python scripts/import_corpus.py "$@" ;;
   test) exec backend/.venv/bin/python scripts/smoke.py ;;
   start) ;;
-  *) echo 'usage: scripts/local.sh [start|infra|stop|test|knowledge-test|boundary-test|load-test|replay-agent|crawl-corpus|crawl-enterprise|import-corpus|backfill]'; exit 2 ;;
+  *) echo 'usage: scripts/local.sh [start|infra|stop|compare-benchmark|test|knowledge-test|boundary-test|load-test|replay-agent|crawl-corpus|crawl-enterprise|import-corpus|backfill]'; exit 2 ;;
 esac
 "${compose[@]}" up -d --wait
 if [[ "${USE_CLOUD:-0}" == 1 ]]; then

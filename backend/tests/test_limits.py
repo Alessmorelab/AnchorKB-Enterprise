@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -72,7 +73,8 @@ async def test_login_survives_redis_outage(monkeypatch):
 @needs_redis
 @pytest.mark.asyncio
 async def test_mcp_shares_user_limit_and_caps_input(redis, monkeypatch):
-    user = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), roles=[], token_version=0)
+    monkeypatch.setattr(tools, "still_allowed", AsyncMock(return_value=True))
     asked = []
 
     async def current_user(_):

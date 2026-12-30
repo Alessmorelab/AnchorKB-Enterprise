@@ -1,5 +1,3 @@
-import { Versions } from '@/components/Versions'
-import { EvidenceButton } from '@/components/Evidence'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -12,23 +10,15 @@ import {
   Pagination,
   Popconfirm,
   Progress,
+  Segmented,
   Skeleton,
   Space,
   message,
 } from 'antd'
-import {
-  CloudUploadOutlined,
-  DeleteOutlined,
-  DownloadOutlined,
-  EditOutlined,
-  EyeOutlined,
-  RedoOutlined,
-  SearchOutlined,
-} from '@ant-design/icons'
+import { EditOutlined, SearchOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { gfmComponents } from '@/components/markdownComponents'
+import { shortTitle } from '@/chart/soundings'
+import { plainText } from '@/chat/plainText'
 import {
   deleteDocument,
   getDocument,
@@ -44,9 +34,15 @@ import type {
   DocumentRead,
   IngestionTaskRead,
 } from '@/client/types.gen'
+import { AskDocument } from '@/components/AskDocument'
 import { DocStatus } from '@/components/DocStatus'
+import { DocumentText } from '@/components/DocumentText'
+import { EvidenceButton } from '@/components/Evidence'
+import { FileGlyph } from '@/components/FileGlyph'
+import { Paper, PaperMarkdown } from '@/components/Paper'
 import { PermissionTagsField } from '@/components/PermissionTagsField'
-import { formatSize } from '@/utils/format'
+import { Versions } from '@/components/Versions'
+import { formatSize, formatTime } from '@/utils/format'
 import { getStatusLabel, isTerminalStatus } from '@/utils/documentStatus'
 import {
   ACCEPTED,
@@ -65,7 +61,7 @@ const DELETABLE_STATUSES: ReadonlySet<DocumentRead['status']> = new Set([
   'uploading',
 ])
 
-function TextPreview({ file, html }: { file: Blob; html: boolean }) {
+function TextPreview({ file, name, html }: { file: Blob; name: string; html: boolean }) {
   const [content, setContent] = useState<string | null>(null)
   useEffect(() => {
     let current = true
@@ -81,18 +77,20 @@ function TextPreview({ file, html }: { file: Blob; html: boolean }) {
     return (
       <iframe
         title="HTML 原文"
+        className="obs-doc-frame"
         sandbox=""
         referrerPolicy="no-referrer"
         srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">${content}`}
-        style={{ width: '100%', height: 600, border: 0 }}
       />
     )
   return (
-    <div style={{ padding: 16, maxHeight: 600, overflow: 'auto' }}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={gfmComponents}>
-        {content}
-      </ReactMarkdown>
-    </div>
+    <Paper>
+      {/\.txt$/i.test(name) ? (
+        <div style={{ whiteSpace: 'pre-wrap' }}>{content}</div>
+      ) : (
+        <PaperMarkdown text={content} />
+      )}
+    </Paper>
   )
 }
 
@@ -106,6 +104,7 @@ export function DocumentDetailPage() {
   const [chunkSearch, setChunkSearch] = useState('')
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null)
   const [tagsModalOpen, setTagsModalOpen] = useState(false)
+  const [view, setView] = useState<'text' | 'chunks'>('text')
 
   const docQuery = useQuery({
     queryKey: ['documents', 'detail', id],
@@ -267,42 +266,37 @@ export function DocumentDetailPage() {
   const previewUrl = object && object.file === file ? object.url : undefined
 
   if (docQuery.isLoading) return <Skeleton active />
-  if (!doc) return null
+  if (!doc) {
+    return (
+      <div className="obs-empty">
+        没有这份文档，或你没有查看权限。<Link to="/documents">返回文档</Link>
+      </div>
+    )
+  }
 
   const canDelete = DELETABLE_STATUSES.has(doc.status)
   const canRetry = doc.status === 'failed'
+  const title = shortTitle(doc.name, 120)
+  const chunkTotal = chunksQuery.data?.stats?.total ?? chunksQuery.data?.total
 
   return (
-    <div>
-      <Link to="/documents" className="obs-back">
+    <div className="obs-doc">
+      <Link to="/documents" className="obs-back" viewTransition>
         返回文档
       </Link>
       <div className="obs-page-head">
-        <div className="obs-page-title">
-          <h1 style={{ overflowWrap: 'anywhere' }}>{doc.name}</h1>
+        <div className="obs-page-title obs-doc-title">
+          <FileGlyph name={doc.name} />
+          <h1>{title}</h1>
         </div>
         <Space wrap>
           <Button
-            icon={<DownloadOutlined />}
             loading={downloadMutation.isPending}
             onClick={() => downloadMutation.mutate(doc.name)}
           >
             下载
           </Button>
-          {canPreview && previewUrl && !isHtmlMime(doc.mime_type) ? (
-            <Button icon={<EyeOutlined />} href={previewUrl} target="_blank" rel="noreferrer">
-              新窗口打开
-            </Button>
-          ) : null}
-          {isAdmin && canRetry ? (
-            <Button
-              icon={<RedoOutlined />}
-              loading={retryMutation.isPending}
-              onClick={() => retryMutation.mutate()}
-            >
-              重试解析
-            </Button>
-          ) : null}
+          <Versions id={id} version={doc.version ?? 1} />
           {isAdmin ? (
             <>
               <input
@@ -313,7 +307,7 @@ export function DocumentDetailPage() {
                 onChange={onPickReindexFile}
               />
               <Button
-                icon={<CloudUploadOutlined />}
+                type="primary"
                 disabled={!isTerminalStatus(doc.status)}
                 loading={reindexMutation.isPending}
                 onClick={() => reindexInputRef.current?.click()}
@@ -322,8 +316,154 @@ export function DocumentDetailPage() {
               </Button>
             </>
           ) : null}
-          <Versions id={id} version={doc.version ?? 1} />
-          {manages ? (
+        </Space>
+      </div>
+
+      <div className="obs-doc-grid">
+        <div className="obs-doc-main">
+          {doc.status === 'failed' && (
+            <Alert
+              type="error"
+              showIcon
+              title="处理失败"
+              description={doc.error_message}
+              style={{ marginBottom: 16 }}
+              action={
+                isAdmin &&
+                canRetry && (
+                  <Button
+                    loading={retryMutation.isPending}
+                    onClick={() => retryMutation.mutate()}
+                  >
+                    重试
+                  </Button>
+                )
+              }
+            />
+          )}
+          {doc.latest_task && doc.latest_task.status !== 'success' && (
+            <div className="obs-card" style={{ marginBottom: 16 }}>
+              <IngestionTaskProgress task={doc.latest_task} />
+            </div>
+          )}
+
+          <div className="obs-doc-tabs">
+            <Segmented<'text' | 'chunks'>
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'text', label: '正文' },
+                { value: 'chunks', label: chunkTotal ? `检索片段 ${chunkTotal}` : '检索片段' },
+              ]}
+            />
+            {view === 'chunks' ? (
+              <Input
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="在本页片段中查找"
+                aria-label="在本页片段中查找"
+                value={chunkSearch}
+                onChange={(e) => setChunkSearch(e.target.value)}
+                style={{ width: 230 }}
+              />
+            ) : canPreview && previewUrl && !isHtmlMime(doc.mime_type) ? (
+              <a href={previewUrl} target="_blank" rel="noreferrer">
+                在新窗口打开
+              </a>
+            ) : (
+              !canPreview && (
+                <span className="obs-sec-note">这是提取出的文字，排版以原文件为准</span>
+              )
+            )}
+          </div>
+
+          {view === 'chunks' ? (
+            <ChunksSection
+              docStatus={doc.status}
+              chunksQuery={chunksQuery}
+              search={chunkSearch}
+              canEdit={isAdmin}
+              page={chunkPage}
+              onPageChange={setChunkPage}
+              onPickChunk={setActiveChunkId}
+              onDeleteChunk={(cid) => deleteChunkMutation.mutate(cid)}
+            />
+          ) : !canPreview ? (
+            doc.status === 'ready' ? (
+              <DocumentText doc={doc} />
+            ) : (
+              <div className="obs-empty">{getStatusLabel(doc.status)}，处理完成后可以在这里阅读。</div>
+            )
+          ) : fileQuery.error ? (
+            <Alert type="error" title={fileQuery.error.message} />
+          ) : !file || !previewUrl ? (
+            <Skeleton active />
+          ) : isPdfMime(doc.mime_type) ? (
+            <iframe
+              title="PDF 原文"
+              className="obs-doc-frame"
+              src={`${previewUrl}#navpanes=0&view=FitH`}
+            />
+          ) : (
+            <TextPreview
+              key={doc.file_hash}
+              file={file}
+              name={doc.name}
+              html={isHtmlMime(doc.mime_type)}
+            />
+          )}
+        </div>
+
+        <aside className="obs-doc-side">
+          <AskDocument title={title} disabled={doc.status !== 'ready'} />
+          <dl className="obs-facts">
+            {(isAdmin || doc.status !== 'ready') && (
+              <>
+                <dt>状态</dt>
+                <dd>
+                  <DocStatus status={doc.status} />
+                </dd>
+              </>
+            )}
+            <dt>谁能看到</dt>
+            <dd>
+              {(doc.permission_tags ?? []).length === 0
+                ? '全员'
+                : `标签为 ${doc.permission_tags!.join('、')} 的角色`}
+              {manages && (
+                <button
+                  type="button"
+                  className="obs-link"
+                  style={{ marginLeft: 10 }}
+                  onClick={() => setTagsModalOpen(true)}
+                >
+                  修改
+                </button>
+              )}
+            </dd>
+            <dt>更新</dt>
+            <dd>{formatTime(doc.updated_at)}</dd>
+            <dt>版本</dt>
+            <dd>{doc.version ?? 1}</dd>
+            <dt>大小</dt>
+            <dd>{formatSize(doc.size)}</dd>
+          </dl>
+          <details className="obs-disclosure">
+            <summary>技术信息</summary>
+            <dl className="obs-facts obs-doc-tech">
+              <dt>文件名</dt>
+              <dd>{doc.name}</dd>
+              <dt>文档 ID</dt>
+              <dd>{doc.id}</dd>
+              <dt>文件哈希</dt>
+              <dd>{doc.file_hash}</dd>
+              <dt>MIME 类型</dt>
+              <dd>{doc.mime_type}</dd>
+              <dt>上传时间</dt>
+              <dd>{formatTime(doc.created_at)}</dd>
+            </dl>
+          </details>
+          {manages && (
             <Popconfirm
               title="确认删除该文档？"
               description="文档内容、所有片段和原文件会一并删除，无法恢复。"
@@ -335,129 +475,17 @@ export function DocumentDetailPage() {
             >
               <Button
                 danger
-                icon={<DeleteOutlined />}
+                type="text"
+                className="obs-doc-delete"
                 disabled={!canDelete}
                 loading={deleteMutation.isPending}
               >
-                删除
+                删除文档
               </Button>
             </Popconfirm>
-          ) : null}
-        </Space>
+          )}
+        </aside>
       </div>
-
-      {doc.status === 'failed' && doc.error_message ? (
-        <Alert
-          type="error"
-          title="处理失败"
-          description={doc.error_message}
-          showIcon
-          style={{ marginBottom: 16 }}
-        />
-      ) : null}
-
-      <div className="obs-card">
-        <dl className="obs-facts">
-          <dt>状态</dt>
-          <dd>
-            <DocStatus status={doc.status} />
-          </dd>
-          <dt>谁能看到</dt>
-          <dd>
-            {(doc.permission_tags ?? []).length === 0
-              ? '全员'
-              : `标签为 ${doc.permission_tags!.join('、')} 的角色`}
-            {manages && (
-              <Button
-                size="small"
-                type="link"
-                style={{ padding: 0, marginLeft: 10 }}
-                onClick={() => setTagsModalOpen(true)}
-              >
-                修改
-              </Button>
-            )}
-          </dd>
-          <dt>大小</dt>
-          <dd>{formatSize(doc.size)}</dd>
-          <dt>更新时间</dt>
-          <dd>
-            {new Date(doc.updated_at).toLocaleString('zh-CN', {
-              dateStyle: 'long',
-              timeStyle: 'short',
-            })}
-          </dd>
-        </dl>
-        <details className="obs-disclosure">
-          <summary>技术信息</summary>
-          <div className="obs-disclosure-body">
-            <dl className="obs-facts" style={{ fontSize: 13 }}>
-              <dt>文档 ID</dt>
-              <dd>{doc.id}</dd>
-              <dt>文件哈希</dt>
-              <dd>{doc.file_hash}</dd>
-              <dt>MIME 类型</dt>
-              <dd>{doc.mime_type}</dd>
-              <dt>上传时间</dt>
-              <dd>{new Date(doc.created_at).toLocaleString('zh-CN')}</dd>
-            </dl>
-          </div>
-        </details>
-      </div>
-
-      {doc.latest_task && doc.latest_task.status !== 'success' && (
-        <section className="obs-section">
-          <h2 className="obs-sec-title">处理进度</h2>
-          <IngestionTaskProgress task={doc.latest_task} />
-        </section>
-      )}
-
-      <section className="obs-section">
-        <div className="obs-sec-head">
-          <h2 className="obs-sec-title">检索片段</h2>
-          <Input
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder="在本页片段中查找"
-            aria-label="在本页片段中查找"
-            value={chunkSearch}
-            onChange={(e) => setChunkSearch(e.target.value)}
-            style={{ width: 230 }}
-          />
-        </div>
-        <ChunksSection
-          docStatus={doc.status}
-          chunksQuery={chunksQuery}
-          search={chunkSearch}
-          canEdit={isAdmin}
-          page={chunkPage}
-          onPageChange={setChunkPage}
-          onPickChunk={setActiveChunkId}
-          onDeleteChunk={(cid) => deleteChunkMutation.mutate(cid)}
-        />
-      </section>
-
-      <section className="obs-section">
-        <h2 className="obs-sec-title" style={{ marginBottom: 12 }}>
-          原文
-        </h2>
-        {!canPreview ? (
-          <p className="obs-sec-note" style={{ margin: 0 }}>
-            浏览器不能直接显示这种格式，请下载后查看。提取出的内容见上方的检索片段。
-          </p>
-        ) : fileQuery.error ? (
-          <Alert type="error" title={fileQuery.error.message} />
-        ) : !file || !previewUrl ? (
-          <Skeleton active />
-        ) : (
-          <PreviewArea
-            key={doc.file_hash}
-            file={file}
-            mimeType={doc.mime_type}
-            previewUrl={previewUrl}
-          />
-        )}
-      </section>
 
       <Modal
         title="检索片段"
@@ -539,27 +567,6 @@ function EditTagsModal({
   )
 }
 
-function PreviewArea({
-  mimeType,
-  previewUrl,
-  file,
-}: {
-  mimeType: string
-  previewUrl: string
-  file: Blob
-}) {
-  if (isPdfMime(mimeType)) {
-    return (
-      <iframe
-        title="document-preview"
-        src={previewUrl}
-        style={{ width: '100%', height: 720, border: 0, borderRadius: 12 }}
-      />
-    )
-  }
-  return <TextPreview file={file} html={isHtmlMime(mimeType)} />
-}
-
 interface ChunksQueryResult {
   isLoading: boolean
   data:
@@ -622,22 +629,22 @@ function ChunksSection({
       )}
       {shown.length === 0 && <div className="obs-empty">本页没有匹配的片段。</div>}
       {shown.map((chunk) => (
-        <div key={chunk.id} className="obs-chunk">
+        <article key={chunk.id} className="obs-chunk">
           <span className="obs-chunk-index">{chunk.chunk_index + 1}</span>
-          <div style={{ minWidth: 0 }}>
-            <div className="obs-chunk-text">{chunk.content_excerpt}</div>
-            {(chunk.page_no || chunk.section_path) && (
-              <div className="obs-source-meta">
-                {[chunk.page_no && `第 ${chunk.page_no} 页`, chunk.section_path]
-                  .filter(Boolean)
-                  .join('，')}
-              </div>
-            )}
-          </div>
-          <Space size={4}>
-            <Button type="link" size="small" onClick={() => onPickChunk(chunk.id)}>
+          <div className="obs-chunk-text">{plainText(chunk.content_excerpt)}</div>
+          <footer>
+            <span>
+              {[
+                chunk.page_no && `第 ${chunk.page_no} 页`,
+                chunk.section_path,
+                `${chunk.char_count} 字`,
+              ]
+                .filter(Boolean)
+                .join('，')}
+            </span>
+            <button type="button" className="obs-link" onClick={() => onPickChunk(chunk.id)}>
               {canEdit ? '查看和编辑' : '查看全文'}
-            </Button>
+            </button>
             {canEdit && (
               <Popconfirm
                 title="删除这个片段？"
@@ -647,13 +654,13 @@ function ChunksSection({
                 okButtonProps={{ danger: true }}
                 onConfirm={() => onDeleteChunk(chunk.id)}
               >
-                <Button type="link" size="small" danger>
+                <button type="button" className="obs-link danger">
                   删除
-                </Button>
+                </button>
               </Popconfirm>
             )}
-          </Space>
-        </div>
+          </footer>
+        </article>
       ))}
       <div style={{ marginTop: 12, textAlign: 'right' }}>
         <Pagination
@@ -691,7 +698,7 @@ function IngestionTaskProgress({ task }: { task: IngestionTaskRead }) {
     <>
       <p className="obs-sec-note">
         {TASK_TYPE_LABEL[task.task_type]}，{TASK_STATUS_LABEL[task.status]}，开始于{' '}
-        {new Date(task.created_at).toLocaleString('zh-CN')}
+        {formatTime(task.created_at)}
       </p>
       <Progress
         percent={percent}

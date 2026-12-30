@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     chat_api_key: str = ""
     chat_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     chat_model: str = "qwen-plus"
+    # 可选，仅对规则未覆盖的简短助手咨询使用。复杂问题在 Agent 规划时判断。
+    intent_model: str = ""
+    intent_timeout_seconds: float = Field(default=1.5, ge=0, le=5)
 
     # ===== 检索与问答 =====
     # 检索 Top-K：交给 LLM 的候选 chunk 数量
@@ -140,6 +143,8 @@ class Settings(BaseSettings):
     rerank_min_score: float = 0.3
     # 请求超时（秒），rerank 是同步调用主链路，超时要短一点避免拖慢回答
     rerank_timeout: float = 8.0
+    # 仅对复合问题补充精排。设置为 0 可关闭，超时保留整题排序。
+    agent_goal_rerank_timeout: float = Field(default=2.5, ge=0, le=10)
 
     # ===== 答案校验（第 8 章）=====
     # 关掉后跳过 verify_answer 调用，方便对比有/无引用支撑校验的效果

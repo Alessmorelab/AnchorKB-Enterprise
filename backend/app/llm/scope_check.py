@@ -19,7 +19,11 @@ _GAP = re.compile(
 _GENERIC = re.compile(
     r"我们|咱们|你们|我司|本部|总部|(?:分|子|总)?公司|集团|企业|单位|股份|有限|分支机构|研发中心|中心|办事处|分部|旗下|下属|[该本的“”\"'《》]"
 )
+_ORGANIZATION = re.compile(r"机构|部门|分支|子公司|分公司|办事处|分部")
 _YEAR = re.compile(r"(?:19|20)\d\d")
+_BRANCH = r"(?:子公司|分公司|办事处|研发中心|分支机构|分部)"
+# 问题中写明名称的机构，如：医疗子公司“某某”
+_NAMED_BRANCH = re.compile(_BRANCH + r"[“\"「『]([^”\"」』]{2,})[”\"」』]")
 
 
 class Scope(BaseModel):
@@ -84,11 +88,30 @@ async def mentioned(
 
 
 def _discloses(answer: str, item: Scope, core: str) -> bool:
-    if item.disclosed and _GAP.search(answer):
-        return True
-    return any(
-        core in compact(sentence) and _GAP.search(sentence)
-        for sentence in re.split(r"[。；\n]", answer)
+    # 披露缺口只能解释缺口本身，不能给其余句子中的肯定性规定放行。
+    # 独立的引用编号和“对于某部门，”这样的引导语不算结论。
+    text = re.sub(r"\[\d+\]", "", answer)
+    lead = re.compile(
+        rf"(?:对于|针对|关于|就)?{re.escape(compact(item.keyword))}(?:而言|来说)?"
+    )
+    clauses = [
+        clause
+        for part in re.split(r"[。！？!?；;，,\n]", text)
+        if (clause := compact(part)) and not lead.fullmatch(clause)
+    ]
+    return (
+        bool(clauses)
+        and (item.disclosed or core in compact(answer))
+        and all(_GAP.search(clause) for clause in clauses)
+    )
+
+
+def _is_branch(asked: str, keyword: str) -> bool:
+    """按问题原文判断是否指分支机构。模型偶尔会把子公司归入“其他”，不能只看它的分类。"""
+    name = re.escape(keyword)
+    return bool(
+        re.search(_BRANCH, keyword)
+        or re.search(rf"{_BRANCH}[“\"「『]?{name}|{name}[”\"」』]?{_BRANCH}", asked)
     )
 
 
@@ -99,23 +122,33 @@ async def scope_issues(
     chunks: list[RetrievedChunk],
     permissions: list[str] | None,
 ) -> list[str]:
+    asked = compact(question)
+    listed = {compact(item.keyword) for item in scopes}
+    scopes = scopes + [
+        Scope(keyword=name, kind="分支机构", applies=True)
+        for name in _NAMED_BRANCH.findall(asked)
+        if name not in listed
+    ]
     if not scopes:
         return []
-    asked = compact(question)
     evidence = compact(" ".join(f"{c.document_name} {c.content}" for c in chunks))
     tenant = await organization()
     issues = []
     for item in scopes:
-        # “其他”多为客户类型、目的地等普通条件，由逐句核验判断
-        if "其他" in item.kind and "机构" not in item.kind:
-            continue
         keyword = compact(item.keyword)
+        organization_scope = bool(_ORGANIZATION.search(item.kind))
+        other = "其他" in item.kind and not organization_scope
+        if other:
+            # “其他”多为客户类型、目的地等普通条件，由逐句核验判断
+            if not _is_branch(asked, keyword):
+                continue
+            organization_scope = True
         core = _GENERIC.sub("", keyword.replace(tenant, "") if tenant else keyword)
         # 只核对问题中真实出现、且能与本组织区分开的限定
         if len(core) < 2 or keyword not in asked or _discloses(answer, item, core):
             continue
         year = _YEAR.search(core)
-        if "机构" in item.kind:
+        if organization_scope:
             # 资料从未提到的分支机构，不能默认适用通用规定
             words = {keyword, core}
             missing = not any(w in evidence for w in words) and not await mentioned(
@@ -129,6 +162,6 @@ async def scope_issues(
             missing = False
         if missing:
             issues.append(f"资料中没有“{item.keyword}”，不能用其他对象的规定作答")
-        elif not item.applies:
+        elif not item.applies and not other:
             issues.append(f"原文没有说明适用于“{item.keyword}”")
     return issues

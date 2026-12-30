@@ -108,3 +108,34 @@ def test_rotated_page(rotation):
     actual = ImageOps.invert(page).getbbox()
     expected = (x * page.width, y * page.height, r * page.width, b * page.height)
     assert actual == pytest.approx(expected, abs=5)
+
+
+@pytest.mark.asyncio
+async def test_document_header_fields_are_not_facts(monkeypatch):
+    """每份制度都有编号和生效日期，当成事实会让无关的文件互相冲突。"""
+    text = "文档编号：甲-001 生效日期：2026-01-01 列7：250\n云梯系统由甲组维护。"
+
+    def claim(subject, target):
+        return knowledge.Claim(
+            subject=subject, relation="为", target=target, summary=text
+        )
+
+    async def ainvoke(_):
+        return knowledge.Extraction(
+            facts=[
+                claim("文档编号", "甲-001"),
+                claim("生效日期", "2026-01-01"),
+                claim("列7", "250"),
+                claim("云梯系统", "甲组"),
+            ]
+        )
+
+    model = SimpleNamespace(
+        with_structured_output=lambda *_, **__: SimpleNamespace(ainvoke=ainvoke)
+    )
+    monkeypatch.setattr(knowledge, "get_chat_model", lambda: model)
+    monkeypatch.setattr(knowledge.settings, "local_mode", False)
+    monkeypatch.setattr(knowledge.settings, "chat_api_key", "unit-test-only")
+    method, claims = await knowledge.extract(text, "制度.md")
+    assert method == "llm"
+    assert [(c.subject, c.target) for c in claims] == [("云梯系统", "甲组")]

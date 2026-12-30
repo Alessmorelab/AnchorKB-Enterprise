@@ -17,6 +17,7 @@ from app.llm.numbers import (
     mentions,
     unmatched_numbers,
 )
+from app.llm.answer_verifier import _denial_issues, split_claims
 from app.llm.scope_check import Scope, mentioned, organization, scope_issues
 from app.retrieval.vector_retriever import RetrievedChunk
 from tests.conftest import needs_db
@@ -203,6 +204,13 @@ async def test_rule_for_one_group_is_not_reused_for_another(monkeypatch):
     # 去陌生城市出差仍可能适用“其他城市”一类的规定
     assert await issues("去苏黎世出差", scope("苏黎世", "其他")) == []
     assert await issues("大客户怎么领", scope("大客户", "其他", False)) == []
+    # 是不是机构看问题原文：模型归入“其他”或漏列时，仍要查有没有这家机构
+    asked_unit = "旗下医疗子公司“云帆医联”的员工几年发工服"
+    assert await issues(asked_unit, scope("云帆医联", "其他", False))
+    assert await issues(asked_unit)
+    assert await issues("苏黎世研发中心几年发工服", scope("苏黎世", "其他"))
+    assert await issues("武汉办事处几年发工服", scope("武汉", "其他", False)) == []
+    assert await issues("制度里的“工服”几年发一次") == []
     # 如实说明没有相关资料即可；只由模型声称已说明则不算
     honest = "资料没有提到苏黎世研发中心的工服规定[1]。"
     assert await issues(asked, scope("苏黎世研发中心"), answer=honest) == []
@@ -211,6 +219,66 @@ async def test_rule_for_one_group_is_not_reused_for_another(monkeypatch):
     assert await issues("几年发工服", scope("苏黎世")) == []
     assert await issues("我们公司几年发工服", scope("我们公司", applies=False)) == []
     assert await issues("云帆科技几年发工服", scope("云帆科技", applies=False)) == []
+
+
+@pytest.mark.parametrize(
+    "answer,rejected",
+    [
+        ("公司没有设立托育补贴[1]。", True),
+        ("根据提供的资料，公司没有关于托育补贴的规定[1]。", True),
+        ("资料中没有提到托育补贴[1]。", False),
+        # 原文谈到这件事时，由逐句核验判断对错
+        ("公司没有提供夜班补贴[1]。", False),
+        ("客户未提供书面确认的，申请作废[1]。", False),
+    ],
+)
+def test_silence_is_not_a_denial(answer, rejected):
+    source = chunk("夜班补贴自本年起取消。客户须附书面确认，否则申请作废。")
+    assert bool(_denial_issues(split_claims(answer, [source]))) is rejected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "keyword,kind",
+    [
+        ("远航技术部", "部门"),
+        ("北辰子公司", "子公司"),
+        ("清河办事处", "分支机构"),
+        ("南岭分公司", "分支"),
+    ],
+)
+async def test_unknown_organization_cannot_borrow_another_policy(
+    monkeypatch, keyword, kind
+):
+    async def organization():
+        return "星云集团"
+
+    async def absent(words, permissions):
+        assert keyword in words and permissions == ["员工"]
+        return False
+
+    monkeypatch.setattr(scope_check, "organization", organization)
+    monkeypatch.setattr(scope_check, "mentioned", absent)
+    evidence = [chunk("总部员工借用设备需要主管批准。", "设备借用.md")]
+
+    async def issues(answer, disclosed=True):
+        return await scope_issues(
+            f"{keyword}借用设备需要谁批准？",
+            answer,
+            [scope(keyword, kind, applies=True, disclosed=disclosed)],
+            evidence,
+            ["员工"],
+        )
+
+    gap = f"资料没有提到{keyword}的借用规定[1]"
+    rule = "仍应按总部规定由主管批准[1]"
+    assert await issues(f"{gap}。{rule}。")
+    assert await issues(f"{rule}。{gap}。", disclosed=False)
+    assert await issues(f"{gap}；{rule}。")
+    assert await issues(f"{gap}，{rule}。")
+    assert await issues(f"{rule}。")
+    assert not await issues(f"{gap}。因此无法确定审批人。[1]")
+    assert not await issues(f"对于{keyword}，目前未找到相关规定[1]。", disclosed=False)
 
 
 @needs_db

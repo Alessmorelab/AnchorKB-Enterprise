@@ -201,6 +201,8 @@ class MessageRead(BaseModel):
     trace_url: str | None = None
     # 语义缓存：True 表示本条 assistant 消息来自缓存命中（跳过了图和 LLM）
     cache_hit: bool = False
+    # 是否因依据不足而未作答。文案会调整，页面不能靠比对正文判断
+    refused: bool = False
     # 当前用户对这条回答的评价
     feedback: Literal["up", "down"] | None = None
 
@@ -231,6 +233,8 @@ class MessageRead(BaseModel):
             cache_hit=_parse_cache_hit(message.extra_metadata)
             if is_assistant
             else False,
+            refused=is_assistant
+            and bool((message.extra_metadata or {}).get("refused")),
         )
 
 

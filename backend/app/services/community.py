@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict, deque
 from typing import Any
 
@@ -11,14 +12,34 @@ from app.db.models import KnowledgeFact as Fact
 from app.services.knowledge import visible
 
 
+_UNITS = r"\s\d.,，:：/\-–—~～≤≥<>%％()（）+年月日天周时分秒个工作小钟自然元万亿份件次轮人家台局倍至及满前后内每起约以上下含"
+_VALUE = re.compile(
+    rf"(?=.*\d)[{_UNITS}]+(?:m?s|[KMGT]?B|DPI)?[{_UNITS}]*", re.I
+)
+_SPELLED = re.compile(
+    r"[一二三四五六七八九十百千万两半]+个?(?:年|月|日|天|小时|工作日|分之[一二三四五六七八九十]+)"
+    r"(?:以?内|以上|以下|前|后)?"
+)
+
+
+def is_value(name: str) -> bool:
+    """日期、金额、时长这类取值。它们描述某个实体，本身不是实体，也不能把两个实体连在一起。"""
+    text = name.strip()
+    return bool(_VALUE.fullmatch(text) or _SPELLED.fullmatch(text))
+
+
+# 主语、关系、宾语、文档名、片段编号、文档编号
+Edge = tuple[str, ...]
+
+
 async def _load_visible_edges(
     session: AsyncSession,
     permissions: list[str] | None,
     *,
     relation: str | None = None,
     limit: int = 4000,
-) -> list[tuple[str, str, str, str, str]]:
-    """返回 (subject, relation, target, document_name, chunk_id) 列表。"""
+) -> list[Edge]:
+    """按 (主语, 关系, 宾语) 去重后的授权关系。"""
     stmt = (
         visible(permissions)
         .where(Fact.relation != "摘录")
@@ -37,25 +58,33 @@ async def _load_visible_edges(
     if relation and relation.strip():
         full_stmt = full_stmt.where(Fact.relation == relation.strip())
     rows = (await session.execute(full_stmt.limit(limit))).all()
-    edges: list[tuple[str, str, str, str, str]] = []
+    edges: list[Edge] = []
     seen: set[tuple[str, str, str]] = set()
     for f, c, d in rows:
         key = (f.subject, f.relation, f.target)
         if key in seen:
             continue
         seen.add(key)
-        edges.append((f.subject, f.relation, f.target, d.name, str(c.id)))
+        edges.append(
+            (f.subject, f.relation, f.target, d.name, str(c.id), str(d.id))
+        )
     return edges
 
 
 def _detect_communities(
-    edges: list[tuple[str, str, str, str, str]],
+    edges: list[Edge],
 ) -> dict[str, int]:
     """轻量确定性标签传播社区发现（Label Propagation），按度数打破平局。"""
     adj: dict[str, Counter[str]] = defaultdict(Counter)
     degree: Counter[str] = Counter()
-    for s, _, t, _, _ in edges:
+    owner: dict[str, str] = {}
+    for s, _, t, *_ in edges:
         if s == t:
+            continue
+        # 同一个日期或金额出现在两份文档里不代表它们有关，不参与分组，只跟着所属的实体着色
+        if is_value(t) and not is_value(s):
+            owner.setdefault(t, s)
+            adj.setdefault(s, Counter())
             continue
         adj[s][t] += 1
         adj[t][s] += 1
@@ -89,7 +118,10 @@ def _detect_communities(
         key=lambda lbl: (-len(groups[lbl]), -max(degree[n] for n in groups[lbl]), lbl),
     )
     remap = {old: new for new, old in enumerate(ordered_labels)}
-    return {n: remap[lbl] for n, lbl in labels.items()}
+    found = {n: remap[lbl] for n, lbl in labels.items()}
+    for value, entity in owner.items():
+        found.setdefault(value, found[entity])
+    return found
 
 
 async def build_communities(
@@ -106,11 +138,11 @@ async def build_communities(
     node_comm = _detect_communities(edges)
     degree: Counter[str] = Counter()
     comm_nodes: dict[int, set[str]] = defaultdict(set)
-    comm_edges: dict[int, list[tuple[str, str, str, str, str]]] = defaultdict(list)
+    comm_edges: dict[int, list[Edge]] = defaultdict(list)
     comm_docs: dict[int, Counter[str]] = defaultdict(Counter)
 
     for e in edges:
-        s, _, t, doc_name, _ = e
+        s, _, t, doc_name, *_ = e
         degree[s] += 1
         degree[t] += 1
         cid = node_comm.get(s, 0)
@@ -126,13 +158,15 @@ async def build_communities(
 
     communities: list[dict[str, Any]] = []
     for cid in ranked_cids:
-        members = sorted(comm_nodes[cid], key=lambda n: (-degree[n], n))
+        members = sorted(
+            comm_nodes[cid], key=lambda n: (is_value(n), -degree[n], n)
+        )
         # 跨社区的边会把对方的节点带进来，中心只能从本社区的节点里选
         own = [n for n in members if node_comm.get(n) == cid] or members
         hub = own[0]
         top_docs = [doc for doc, _ in comm_docs[cid].most_common(5)]
         sample_edges = [
-            f"{s} —{r}→ {t}" for s, r, t, _, _ in comm_edges[cid][:6]
+            f"{s} —{r}→ {t}" for s, r, t, *_ in comm_edges[cid][:6]
         ]
         communities.append(
             {
@@ -141,7 +175,7 @@ async def build_communities(
                 "title": f"{hub} 知识社区",
                 "node_count": len(own),
                 "edge_count": len(comm_edges[cid]),
-                "top_entities": [[n, degree[n]] for n in members[:8]],
+                "top_entities": [[n, degree[n]] for n in members[:8] if not is_value(n)],
                 "documents": top_docs,
                 "sample_edges": sample_edges,
             }
@@ -163,10 +197,10 @@ async def build_subgraph(
         return {"center": center, "nodes": [], "edges": []}
 
     node_comm = _detect_communities(edges)
-    adj: dict[str, list[tuple[str, str, str, str, str]]] = defaultdict(list)
+    adj: dict[str, list[Edge]] = defaultdict(list)
     degree: Counter[str] = Counter()
     for e in edges:
-        s, _, t, _, _ = e
+        s, _, t, *_ = e
         degree[s] += 1
         degree[t] += 1
         adj[s].append(e)
@@ -182,7 +216,7 @@ async def build_subgraph(
     while queue and len(hops) < max_nodes:
         cur = queue.popleft()
         cur_hop = hops[cur]
-        if cur_hop >= 2:
+        if cur_hop >= 2 or (cur_hop and is_value(cur)):
             continue
         neighbors = sorted(
             adj[cur],
@@ -190,7 +224,7 @@ async def build_subgraph(
         )
         cap = 22 if cur_hop == 0 else 5
         added_here = 0
-        for s, _, t, _, _ in neighbors:
+        for s, _, t, *_ in neighbors:
             nb = t if s == cur else s
             if nb in hops:
                 continue
@@ -206,6 +240,7 @@ async def build_subgraph(
             "degree": degree[n],
             "community": node_comm.get(n, 0),
             "hop": hops[n],
+            "value": is_value(n),
         }
         for n in sorted(hops.keys(), key=lambda k: (hops[k], -degree[k], k))
     ]
@@ -217,7 +252,7 @@ async def build_subgraph(
             "document_name": doc_name,
             "chunk_id": cid,
         }
-        for s, r, t, doc_name, cid in edges
+        for s, r, t, doc_name, cid, *_ in edges
         if s in hops and t in hops
     ][:120]
     return {"center": center, "nodes": sub_nodes, "edges": sub_edges}
@@ -237,9 +272,9 @@ async def find_shortest_path(
         return {"found": False, "hops": 0, "nodes": [], "steps": []}
 
     edges = await _load_visible_edges(session, permissions)
-    adj: dict[str, list[tuple[str, tuple[str, str, str, str, str]]]] = defaultdict(list)
+    adj: dict[str, list[tuple[str, Edge]]] = defaultdict(list)
     for e in edges:
-        s, _, t, _, _ = e
+        s, _, t, *_ = e
         adj[s].append((t, e))
         adj[t].append((s, e))
 
@@ -247,12 +282,12 @@ async def find_shortest_path(
         return {"found": False, "hops": 0, "nodes": [], "steps": []}
 
     visited: set[str] = {src}
-    parent: dict[str, tuple[str, tuple[str, str, str, str, str]]] = {}
+    parent: dict[str, tuple[str, Edge]] = {}
     queue: deque[tuple[str, int]] = deque([(src, 0)])
 
     while queue:
         cur, dist = queue.popleft()
-        if dist >= max_hops:
+        if dist >= max_hops or (dist and is_value(cur)):
             continue
         for nb, edge in adj[cur]:
             if nb in visited:
@@ -264,7 +299,7 @@ async def find_shortest_path(
                 steps: list[dict[str, str]] = []
                 walk = dst
                 while walk in parent:
-                    prev, (s, r, t, doc_name, cid) = parent[walk]
+                    prev, (s, r, t, doc_name, cid, *rest) = parent[walk]
                     steps.append(
                         {
                             "from": prev,
@@ -274,6 +309,7 @@ async def find_shortest_path(
                             "target": t,
                             "document_name": doc_name,
                             "chunk_id": cid,
+                            "document_id": rest[0] if rest else "",
                         }
                     )
                     path_nodes.append(prev)

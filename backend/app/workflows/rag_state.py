@@ -19,6 +19,12 @@ class RAGState(TypedDict, total=False):
     # 输入
     conversation_id: UUID
     question: str
+    # 有歧义的短问题也需经过首轮规划。
+    intent: str
+    visible_documents: list[list[str]]
+    force_plan: bool
+    # 规划器选择的固定追问。此时未执行检索，也未作出拒答判断。
+    clarification: str
 
     # 用户有效权限标签，由 service 在进图前注入
     # 含 "*" 时检索 SQL 不附加权限过滤（admin 视角）；
@@ -30,6 +36,9 @@ class RAGState(TypedDict, total=False):
 
     # normalize_query 产出（本章 = question）
     query: str
+
+    # 相对时间只解析一次，避免检索、生成与独立复核使用不同年份。
+    resolved_question: str
 
     # route_query 产出
     # route：实际采用的策略；query：覆盖 normalize_query 的透传 query（rewrite/hyde 路径下变成改写文本）
@@ -53,6 +62,7 @@ class RAGState(TypedDict, total=False):
     agent_complexity: str
     agent_force_refuse: bool
     sub_goals: list[str]
+    missing_goals: list[str]
     pending_tool_calls: list[dict]
     evidence_pool: dict[str, RetrievedChunk]
     tool_chunk_groups: list[list[str]]
